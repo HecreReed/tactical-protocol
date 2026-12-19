@@ -251,7 +251,7 @@ function followPath(bot, dt, sprint=true){
     bot.pitch *= (1 - dt*4);
   }
   const pace=sideOf(bot)==='atk'?G.match.strategy?.pace:bot.team==='ally'&&G.match.directive?.key===8?'slow':'default';
-  bot.walking=G.match.phase==='live' && (pace==='slow' && ['advance','execute','post'].includes(a.state) ||
+  if(a.state!=='rally')bot.walking=G.match.phase==='live' && (pace==='slow' && ['advance','execute','post'].includes(a.state) ||
     pace==='default' && a.state==='execute' && a.goal && dist2d(bot.pos,a.goal)<15);
   let spd = moveSpeed(bot) * (sprint?1:.55);
   // 离最终目标很近时减速
@@ -936,6 +936,10 @@ function think(bot){
 
   botAbilities(bot);
   if(a.target) return;
+  if(m.spike.actor===bot && bot.channel==='plant'){
+    a.state='plant';a.goal=bot.pos.clone();
+    return;
+  }
 
   // 弹药耗尽：优先去捡战场掉落的武器（角色死亡会掉枪）
   if(totalRangedAmmo(bot) <= 0 && G.drops.length){
@@ -959,22 +963,40 @@ function think(bot){
     else return;   // 继续赶路捡枪
   }
 
-  const side = sideOf(bot);
-  const cmd=bot.team==='ally' && m.directive;
-  if([5,6].includes(cmd?.key) && m.phase==='live' && !bot.channel && m.spike.state!=='dropped' &&
-      !(m.spike.carrier===bot && (inSite(bot.pos)||m.tPhase-G.now<20))){
-    if(a.state!=='rally'){
-      const angle=a.role*Math.PI/2;
-      a.goal=cmd.key===6?a.orderPos?.clone()||bot.pos.clone():tacticalPos(
-        V3(cmd.pos.x+2.6*Math.cos(angle),cmd.pos.y,cmd.pos.z+2.6*Math.sin(angle)));
-      a.state='rally'; a.repathT=0;
-    }
-    if(!atNavGoal(bot.pos,a.goal,1.4)&&needRepath(bot,a.goal))setPath(bot,a.goal);
-    return;
-  }
-  if(a.state==='rally'){a.state='wait';a.hold=a.goal=null;a.path=[];a.pathPending=null;}
-  if(side==='atk') thinkAttack(bot);
+  if(sideOf(bot)==='atk')thinkAttack(bot);
   else thinkDefend(bot);
+}
+
+function formationGoal(center,role,radius){
+  const angle=role*Math.PI/2;
+  const goal=tacticalPos(V3(center.x+radius*Math.cos(angle),center.y,center.z+radius*Math.sin(angle)));
+  if(pathClear(center.clone().setY(center.y+1.1),goal.clone().setY(goal.y+1.1)))return goal;
+  return waypointFeet(G.map.wps[nearestWp(goal)]);
+}
+
+// 取包、安放和拆包由各自的执行者负责，其余人按指令站位。
+function followOrder(bot,priority=false){
+  const a=bot.ai,m=G.match,sp=m.spike;
+  const cmd=bot.team==='ally' && m.directive;
+  if(!cmd || priority || bot.channel || (m.phase!=='planted' && cmd.key!==5 && cmd.key!==6)){
+    if(a.state==='rally'){
+      a.state='wait';a.holdLook=a.goal=null;a.path=[];a.pathPending=null;bot.walking=false;
+    }
+    return false;
+  }
+  if(a.state!=='rally'){
+    a.holdLook=null;
+    if(cmd.key===5)a.goal=formationGoal(cmd.pos,a.role,2.6);
+    else if(cmd.key===6)a.goal=a.orderPos?.clone()||bot.pos.clone();
+    else {
+      const post=cmd.key===7 && G.map.atkHolds[sp.site][a.role];
+      a.goal=post?tacticalPos(post):formationGoal(sp.pos,a.role,cmd.key===9?2.5:4);
+      a.holdLook=tacticalPos(post?post.look:G.map.chokes[sp.site]);
+    }
+    a.state='rally';a.repathT=0;
+  }
+  if(!atNavGoal(bot.pos,a.goal,1.4) && needRepath(bot,a.goal))setPath(bot,a.goal);
+  return true;
 }
 
 // ---------- 进攻：策略驱动·分工协作 ----------
@@ -1009,6 +1031,7 @@ function thinkAttack(bot){
     }
     if(sp.claimer === bot){ a.state='fetch'; a.goal = sp.pos; if(needRepath(bot, sp.pos)) setPath(bot, sp.pos); return; }
   }
+  if(followOrder(bot,sp.carrier===bot && (inSite(bot.pos) || m.tPhase-G.now<20)))return;
   if(sp.state==='planted'){
     if(!a.hold){
       const holds = G.map.atkHolds[sp.site] || [];
@@ -1193,16 +1216,18 @@ function thinkDefend(bot){
     const defenders = G.ents.filter(e=>e.alive && sideOf(e)==='def' && !e.isPlayer && e.channel!=='downed');
     const nearby = defenders.filter(e=>e!==bot && navDistance(e.pos,bot.pos)<12).length;
     const timeLeft = Math.max(0,sp.explodeAt-G.now);
+    const defuser = sp.actor || defenders.reduce((best,e)=>navDistance(e.pos,sp.pos)<navDistance(best.pos,sp.pos)?e:best,defenders[0]);
+    if(followOrder(bot,bot===defuser || timeLeft<=8))return;
     a.retakeStart??=G.now;
     const travel=navDistance(bot.pos,sp.pos)/Math.max(2,moveSpeed(bot));
-    if(G.now-a.retakeStart<2.5 && timeLeft>travel+12 && !shouldGroupForRetake({aliveDefenders:defenders.length,nearbyDefenders:nearby,spikeTimeLeft:timeLeft})){
+    const directed=bot.team==='ally' && m.directive;
+    if(!directed && !sp.actor && G.now-a.retakeStart<2.5 && timeLeft>travel+12 && !shouldGroupForRetake({aliveDefenders:defenders.length,nearbyDefenders:nearby,spikeTimeLeft:timeLeft})){
       let mate=null,md=Infinity;
       for(const e of defenders){ if(e===bot)continue; const d=navDistance(bot.pos,e.pos); if(d<md){md=d;mate=e;} }
       if(mate){ a.state='regroup'; a.goal=mate.pos.clone(); if(needRepath(bot,a.goal))setPath(bot,a.goal); return; }
     }
     // 只有在安全（无可见敌、近期未受伤）时才拆包
     const safe = !a.target && G.now - bot.lastDamaged > 1.5;
-    const defuser = sp.actor || defenders.reduce((best,e)=>navDistance(e.pos,sp.pos)<navDistance(best.pos,sp.pos)?e:best,defenders[0]);
     if(defuser===bot && atNavGoal(bot.pos,sp.pos,2.2) && safe){
       a.state='defuse'; bot.vel.x=0; bot.vel.z=0;
       return;
@@ -1219,6 +1244,7 @@ function thinkDefend(bot){
     return;
   }
 
+  if(followOrder(bot))return;
   if(bot.team==='ally' && m.directive?.site){
     if(!a.hold){const post=defensePost(bot);a.hold=tacticalPos(post);a.holdLook=tacticalPos(post.look);}
     a.state='post';a.goal=a.hold;
@@ -1354,9 +1380,11 @@ function navUpdate(bot, dt){
 
   if(clearRoute(bot,dt))return;
   if(a.state==='rally'){
+    bot.walking=m.directive?.key===8;
     if(atNavGoal(bot.pos,a.goal,1.4)){
       bot.vel.x=bot.vel.z=0;
-      if(a.contactMemory && G.now-a.lastSeenAt<3)bot.yaw+=angDiff(bot.yaw,yawTo(bot.pos,a.lastSeenPos))*Math.min(1,dt*6);
+      const look=a.contactMemory && G.now-a.lastSeenAt<3?a.lastSeenPos:a.holdLook;
+      if(look)bot.yaw+=angDiff(bot.yaw,yawTo(bot.pos,look))*Math.min(1,dt*6);
     }
     else if(a.path.length) followPath(bot,dt,true);
     else moveDirect(bot,a.goal,dt,true);

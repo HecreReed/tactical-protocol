@@ -135,6 +135,8 @@ try {
   await page.click('#endScreen button');
   await page.waitForSelector('.obsBtn');
   await page.click('.obsBtn');
+  await page.keyboard.press('z');
+  assert.equal((await state()).radio,false);
   await page.keyboard.press('b');
   assert.equal((await state()).buyOpen,false);
   await page.keyboard.press('v');

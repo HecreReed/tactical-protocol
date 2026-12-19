@@ -85,5 +85,105 @@ try{
   });
   console.log(result);
   assert.deepEqual(result,{flank:1,slow:true,rush:'rush',hold:true,spacing:4,free:true,site:'D',won:1,grouped:true,dispersed:4});
+  await page.evaluate(async()=>{
+    const {G,startRound,applyDamage}=await import('tactical-protocol');
+    G.match.allySide='atk';startRound();
+    G.match.tPhase=G.now;
+    window.advanceTime(30,false);
+    G.match.spike.carrier=G.ents.find(e=>e.team==='ally' && e.ai);
+    applyDamage(G.player,999,null,'test','b');
+    window.advanceTime(80);
+  });
+  const watched=()=>page.locator('#observerName.fallen').innerText({timeout:2000});
+  const initial=await watched();
+  await key('Space');await advance(50);
+  assert.notEqual(await watched(),initial);
+  await key('z');await key('4');
+  assert.equal((await state()).order,'进攻 D');
+  await key('z');
+  await page.evaluate(async()=>{
+    const {G}=await import('tactical-protocol');
+    const [x,z]=G.map.sites.D.plant,carrier=G.match.spike.carrier;
+    carrier.pos.set(x,0,z);carrier.grounded=true;
+    carrier.ai.state='plant';carrier.ai.goal=carrier.pos.clone();
+    G.hooks.plantTick(carrier,3.5);
+    // 安放中改令去 A，队友应先完成 D 点安放，菜单应随之更新。
+    window.dispatchEvent(new KeyboardEvent('keydown',{code:'Digit1'}));
+    window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyZ'}));
+    window.advanceTime(650);
+  });
+  assert.equal((await state()).mode,'planted');
+  assert.equal(await page.locator('#commandList > div').count(),7);
+  assert.match(await page.innerText('#commandList'),/守住 D/);
+  const nameBox=await page.locator('#observerName').boundingBox();
+  const tipBox=await page.locator('#helpTip').boundingBox();
+  assert.ok(!tipBox || nameBox.y+nameBox.height<tipBox.y);
+  await shot('after-plant');
+  await key('1');
+  assert.equal((await state()).radio,true);
+  await key('4');
+  assert.equal((await state()).order,'守住 D');
+  const attack=await page.evaluate(async()=>{
+    const {G}=await import('tactical-protocol');
+    const m=G.match,team=G.ents.filter(e=>e.team==='ally' && e.ai);
+    const send=code=>{
+      window.dispatchEvent(new KeyboardEvent('keydown',{code,cancelable:true}));
+      window.dispatchEvent(new KeyboardEvent('keyup',{code}));
+    };
+    const order=i=>{send('KeyZ');send('Digit'+i);window.advanceTime(180,false);};
+    window.advanceTime(180,false);
+    const guard=team.every(e=>e.ai.goal?.distanceTo(m.spike.pos)<7);
+    send('KeyT');
+    const anchored=m.directive.pos.equals(G.spectatingEnt.pos);
+    order(6);
+    const hold=team.every(e=>e.ai.state==='rally' && e.ai.goal.equals(e.ai.orderPos));
+    order(7);
+    const spread=new Set(team.map(e=>e.ai.goal?.x+','+e.ai.goal?.z)).size;
+    order(8);
+    const slow=team.some(e=>e.walking);
+    order(9);
+    const fast=team.every(e=>!e.walking);
+    order(5);
+    m.directive.expires=G.now+.1;
+    window.advanceTime(300,false);
+    const expired=!m.directive && team.every(e=>e.ai.state!=='rally');
+    return {guard,anchored,hold,spread,slow,fast,expired};
+  });
+  console.log(attack);
+  assert.deepEqual(attack,{guard:true,anchored:true,hold:true,spread:4,slow:true,fast:true,expired:true});
+
+  await page.evaluate(async()=>{
+    const {G,startRound}=await import('tactical-protocol');
+    const m=G.match;
+    m.allySide='def';startRound();m.tPhase=G.now;
+    window.advanceTime(30,false);
+    const [x,z]=G.map.sites.D.plant,carrier=m.spike.carrier,spawn=carrier.pos.clone();
+    carrier.pos.set(x,0,z);carrier.grounded=true;
+    G.hooks.plantTick(carrier,4);
+    carrier.pos.copy(spawn);
+    const defuser=G.ents.find(e=>e.team==='ally' && e.ai);
+    defuser.pos.copy(m.spike.pos);defuser.grounded=true;
+    window.advanceTime(150,false);
+  });
+  await key('z');await key('4');
+  assert.equal((await state()).order,'回防 D');
+  const defense=await page.evaluate(async()=>{
+    const {G,applyDamage}=await import('tactical-protocol');
+    const m=G.match,sp=m.spike,team=G.ents.filter(e=>e.team==='ally' && e.ai);
+    window.advanceTime(400,false);
+    const actor=sp.actor,progress=sp.defProg;
+    applyDamage(G.player,999,null,'test','b');
+    window.advanceTime(100,false);
+    window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyT'}));
+    window.advanceTime(350,false);
+    const uninterrupted=actor===team[0] && actor===sp.actor && progress>0 && sp.defProg>progress+.4;
+    const guards=team.filter(e=>e.ai.state==='rally').length;
+    window.advanceTime(6700,false);
+    return {uninterrupted,guards,spike:sp.state,cleared:!m.directive && !G.radioOpen};
+  });
+  console.log(defense);
+  assert.deepEqual(defense,{uninterrupted:true,guards:3,spike:'defused',cleared:true});
+  await key('z');
+  assert.equal((await state()).radio,false);
   assert.deepEqual(errors,[]);
 }finally{await browser.close();}

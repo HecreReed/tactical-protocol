@@ -1,3 +1,4 @@
+import {commandSource} from './radio.js';
 import {viewEquipment} from './models.js';
 import * as THREE from 'three';
 import { G, sens } from './state.js';
@@ -102,14 +103,24 @@ export function initPlayerInput(){
       return;
     }
     const p = G.player;
-    if(!p || (!p.alive && p.agent!=='clove') || p.channel==='downed') return;
-    if(p.alive && !G.controlMode && !G.smokeMode && ['live','buy'].includes(G.match.phase)){
+    if(commandSource()){
       if(e.code==='KeyZ'){G.hooks.radio?.(!G.radioOpen);return;}
-      if(G.radioOpen && /^(Digit|Numpad)[0-9]$/.test(e.code)){
+      const digit=/^(Digit|Numpad)([0-9])$/.exec(e.code);
+      if(G.radioOpen && digit){
         e.preventDefault();
-        if(G.hooks.order?.(+e.code.at(-1)))G.hooks.radio(false);
+        if(G.hooks.order?.(+digit[2]))G.hooks.radio(false);
         return;
       }
+      if(e.code==='KeyT'||/^Digit[4-7]$/.test(e.code)){
+        if(G.hooks.order?.(e.code==='KeyT'?5:+digit[2]-3))G.hooks.radio?.(false);
+        return;
+      }
+    }
+    if(!p || p.channel==='downed')return;
+    if(!p.alive){
+      if(e.code==='Space'){e.preventDefault();P.spectateIdx++;return;}
+      if(p.agent!=='clove' || !['KeyE','KeyX'].includes(e.code))return;
+      G.hooks.radio?.(false);
     }
     G.keys[e.code] = true;
     if(G.controlMode) return;
@@ -130,8 +141,6 @@ export function initPlayerInput(){
     }
     switch(e.code){
       case 'KeyG': G.hooks.drop?.(e.shiftKey); break;
-      case 'Digit4': case 'Digit5': case 'Digit6': case 'Digit7': G.hooks.order?.(+e.code.at(-1)-3); break;
-      case 'KeyT': G.hooks.order?.(5); break;
       case 'KeyR': startReload(p); break;
       case 'Digit1': switchSlot(p,'primary'); break;
       case 'Digit2': switchSlot(p,'secondary'); break;
@@ -611,7 +620,7 @@ function updateCamera(p, dt){
 }
 
 function spectate(dt){
-  const allies = G.ents.filter(e=>e.team==='ally' && e.alive && !e.isPlayer);
+  const allies = G.ents.filter(e=>e.team==='ally' && e.alive && !e.isPlayer && e.channel!=='downed');
   const cam = G.camera;
   if(allies.length){
     const t = allies[P.spectateIdx % allies.length];

@@ -344,7 +344,9 @@ function plantSpike(ent){
   m.spike.explodeAt = G.now + 45;
   m.spike.defProg = 0; m.spike.actor = null;
   m.phase = 'planted';
+  if(m.directive)G.hooks.hudMsg?.((m.allySide==='atk'?'守住 ':'回防 ')+m.spike.site+' 点');
   m.directive=null;
+  if(G.radioOpen)G.hooks.radio?.(true);
   for(const e of G.ents)if(e.ai){e.ai.hold=null;e.ai.repathT=0;}
   m.tPhase = m.spike.explodeAt;
   spikeMesh.visible = true;
@@ -492,6 +494,7 @@ function endRound(winnerSide, reason){
   const m = G.match;
   if(m.phase==='end' || m.phase==='over') return;
   m.phase = 'end';
+  m.directive=null;
   m.tPhase = G.now + 5;
   if(m.spike.actor) stopChannel(m.spike.actor);
   G.controlMode = null;
@@ -522,6 +525,7 @@ export function updateGame(dt){
     m.revivePending=G.ents.some(canRevive);
     checkElimination();
   }
+  if(m.directive && G.now>=m.directive.expires)m.directive=null;
   // spike carried visual for player HUD handled by hud; beeping
   if(m.phase==='planted'){
     const remain = m.spike.explodeAt - G.now;
@@ -565,7 +569,6 @@ export function updateGame(dt){
       }
       break;
     case 'live':
-      if(m.directive && G.now>=m.directive.expires)m.directive=null;
       // 佯攻兜底：开局 20 秒后强制结束假打（佯攻组阵亡也能收队转真点）
       if(m.strategy?.fake && !m.fakeDone && G.now - m.liveStart > 16) m.fakeDone = true;
       // 进攻方久攻不下 → 全队转点

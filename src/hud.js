@@ -1,4 +1,4 @@
-import { orders } from './radio.js';
+import { commandSource, orders } from './radio.js';
 import { G, saveSettings } from './state.js';
 import { WEAPONS, AGENTS, SKINS, DIFFICULTIES, L_ARMOR_COST, H_ARMOR_COST } from './config.js';
 import { MAPS, groundAt, inAnyOpen, snapToNav, WORLD } from './map.js';
@@ -724,7 +724,7 @@ function drawMinimap(){
     g.strokeStyle = '#ff4655';
     if(m.spike.state==='planted'){ g.beginPath(); g.arc(x,y,6+Math.sin(G.now*6)*2,0,7); g.stroke(); }
   }
-  const reference=G.player?.alive?G.player:G.observerTarget;
+  const reference=G.player?.alive?G.player:G.observerTarget||G.spectatingEnt;
   for(const e of G.ents){
     if(!e.alive || (e.team==='enemy' && !visCache.list.includes(e)))continue;
     const [x,y]=P(e.pos);
@@ -738,7 +738,7 @@ function drawMinimap(){
     }
   }
   // player wedge
-  const p = G.player;
+  const p=G.player?.alive?G.player:!G.observer&&G.spectatingEnt;
   if(p?.alive){
     const [x,y] = P(p.pos);
     g.save();
@@ -787,7 +787,7 @@ export function updateHUD(){
   const m = G.match, p = G.player;
   if(!m) return;
 
-  const radio=p?.alive && !G.menuOpen && !G.buyOpen && !G.smokeMode && !G.controlMode && ['buy','live'].includes(m.phase);
+  const radio=commandSource();
   if(!radio && G.radioOpen)G.hooks.radio(false);
   $('radioHint').classList.toggle('hidden',!radio || G.radioOpen);
   const cmd=m.directive;
@@ -842,7 +842,13 @@ export function updateHUD(){
   els.spikeTag.textContent = objective;
   els.spikeTag.classList.toggle('hidden', !objective);
   els.spikeTag.classList.toggle('carried', sp.state==='carried');
-  $('observerName').classList.toggle('hidden',!G.observer || !G.observerTarget);
+  const watching=p && !p.alive && radio && G.spectatingEnt?.alive;
+  $('observerName').classList.toggle('hidden',!watching && !(G.observer && G.observerTarget));
+  $('observerName').classList.toggle('fallen',!!watching);
+  if(watching){
+    const label='观战 '+G.spectatingEnt.name+' · 空格切换 · Z 指挥';
+    if($('observerName').textContent!==label)$('observerName').textContent=label;
+  }
   if(G.observer && G.observerTarget){
     $('observerName').textContent = `${G.observerTarget.name} · ${G.spectatingEnt?'第一':'第三'}人称`;
   }
