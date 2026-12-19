@@ -107,6 +107,7 @@ try{
     carrier.pos.set(x,0,z);carrier.grounded=true;
     carrier.ai.state='plant';carrier.ai.goal=carrier.pos.clone();
     G.hooks.plantTick(carrier,3.5);
+    carrier.flashUntil=G.now+.25;
     // 安放中改令去 A，队友应先完成 D 点安放，菜单应随之更新。
     window.dispatchEvent(new KeyboardEvent('keydown',{code:'Digit1'}));
     window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyZ'}));
@@ -172,6 +173,7 @@ try{
     const m=G.match,sp=m.spike,team=G.ents.filter(e=>e.team==='ally' && e.ai);
     window.advanceTime(400,false);
     const actor=sp.actor,progress=sp.defProg;
+    team[0].flashUntil=G.now+1.8;
     applyDamage(G.player,999,null,'test','b');
     window.advanceTime(100,false);
     window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyT'}));

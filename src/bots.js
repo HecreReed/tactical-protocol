@@ -574,6 +574,8 @@ export function botAbilities(bot){
   const a = bot.ai, m = G.match, side = sideOf(bot);
   const t = a.target;
   const sp = m.spike;
+  // 到达拆包范围且没有敌人时，先拆包，避免对脚下施放闪光。
+  if(!t && side==='def' && sp.state==='planted' && atNavGoal(bot.pos,sp.pos,2.2))return;
   const inCombat = !!t;
   const hurt = bot.hp < 50;
   const safeTime = G.now - bot.lastDamaged > 4;
@@ -841,7 +843,10 @@ export function updateBots(dt){
     a.escape = null;
     if(G.now<bot.flashUntil){
       a.target=null;
-      if(!bot.channel) blindMove(bot,dt);
+      // 致盲不打断已开始的安放或拆包，仍由原判定检查距离和落地状态。
+      if(bot.channel==='plant')G.hooks.plantTick(bot,dt);
+      else if(bot.channel==='defuse')G.hooks.defuseTick(bot,dt);
+      else if(!bot.channel)blindMove(bot,dt);
       moveEntity(bot,dt);updateBodyPose(bot);continue;
     }
     if(G.now<bot.dashUntil){moveEntity(bot,dt);updateBodyPose(bot);continue;}
