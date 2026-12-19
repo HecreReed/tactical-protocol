@@ -34,7 +34,7 @@ export const G = {
     skin: 'default', quick:false, ink:'#3fe0d8', dot:false, dynamic:true, len:6, gap:5,
   }, saved),
   locked: false, freeLook: false, paused: false, pickupPressed: false,
-  buyOpen: false,
+  buyOpen: false, radioOpen:false,
   menuOpen: false,
   spectatingEnt: null,
   hooks: {},

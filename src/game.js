@@ -1,3 +1,4 @@
+import { issueOrder } from './radio.js';
 import * as THREE from 'three';
 import { G } from './state.js';
 import { V3, dist2d, rand, pick, clamp } from './utils.js';
@@ -106,7 +107,7 @@ export function startRound(){
   m.phase = 'buy';
   m.tPhase = G.now + (m.target===5 ? 15:30);
   m.rotateCall = null;
-  m.revivePending=false; m.rally=null;
+  m.revivePending=false; m.directive=null;
   m.plan = { site: pick(G.map.siteKeys), t: G.now };
   m.strategy = { pace: pick(['rush','default','slow']), coord: pick(['split','group']) };
   // 战术假打（无畏契约式）：先去假点造势拉动防守，再全队转真点执行
@@ -215,7 +216,7 @@ function botBuy(e){
 function hookUp(){
   G.hooks.onDeath = onDeath;
   G.hooks.drop = dropItem;
-  G.hooks.order = order;
+  G.hooks.order = issueOrder;
   G.hooks.plantTick = plantTick;
   G.hooks.defuseTick = defuseTick;
   G.hooks.pickSpike = pickSpike;
@@ -343,6 +344,8 @@ function plantSpike(ent){
   m.spike.explodeAt = G.now + 45;
   m.spike.defProg = 0; m.spike.actor = null;
   m.phase = 'planted';
+  m.directive=null;
+  for(const e of G.ents)if(e.ai){e.ai.hold=null;e.ai.repathT=0;}
   m.tPhase = m.spike.explodeAt;
   spikeMesh.visible = true;
   spikeMesh.position.copy(ent.pos);
@@ -372,25 +375,6 @@ export function stopChannel(ent){
   if(ent.channel==='revive')ent.channel=null;
   ent.rescue=null;
   if(ent.isPlayer) G.hooks.interactTip?.(null);
-}
-
-function order(index){
-  const m=G.match,p=G.player;
-  if(!p?.alive || !['live','buy'].includes(m.phase))return;
-  if(index===-1){
-    m.rally={pos:p.pos.clone(),until:G.now+7};
-    G.hooks.hudMsg?.('队友向你集结');
-    return;
-  }
-  const site=G.map.siteKeys[index];
-  if(!site || m.allySide!=='atk')return;
-  m.rally=null;m.fakeDone=true;
-  m.plan={site,t:G.now}; m.planSwitchedAt=G.now;m.executeT=0;m.execSite=null;
-  for(const e of G.ents)if(e.team===p.team&&e.ai){
-    const a=e.ai;
-    a.state='wait';a.path=[];a.pathPending=null;a.goal=null;a.hold=null;a.planStartAt=G.now;
-  }
-  G.hooks.hudMsg?.('进攻 '+site+' 点');
 }
 
 function dropItem(spike){
@@ -569,6 +553,10 @@ export function updateGame(dt){
         m.phase = 'live';
         m.tPhase = G.now + 100;
         m.liveStart = G.now;
+        if(m.directive?.duration){
+          m.directive.expires=G.now+m.directive.duration;
+          for(const e of G.ents)if(e.team==='ally'&&e.ai)e.ai.orderPos=e.pos.clone();
+        }
         removeBarriers();
         G.hooks.closeBuy?.();
         G.hooks.banner?.('行动开始','',1.5);
@@ -577,10 +565,11 @@ export function updateGame(dt){
       }
       break;
     case 'live':
+      if(m.directive && G.now>=m.directive.expires)m.directive=null;
       // 佯攻兜底：开局 20 秒后强制结束假打（佯攻组阵亡也能收队转真点）
       if(m.strategy?.fake && !m.fakeDone && G.now - m.liveStart > 16) m.fakeDone = true;
       // 进攻方久攻不下 → 全队转点
-      if(!m.planSwitchedAt && G.now - m.liveStart > 45 && m.spike.state!=='planted'){
+      if(!(m.directive && m.allySide==='atk') && !m.planSwitchedAt && G.now - m.liveStart > 45 && m.spike.state!=='planted'){
         const others = G.map.siteKeys.filter(k=>k!==m.plan.site);
         if(others.length > 0){
           m.plan = { site: pick(others), t: G.now };

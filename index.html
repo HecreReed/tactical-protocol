@@ -149,12 +149,23 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 .stepBtns button.ghost{background:#131e29;border:1px solid #24333f;color:var(--dim)}
 .stepBtns button.ghost:hover{color:var(--white);border-color:var(--teal)}
 #stepAgents{display:flex;flex-direction:column;align-items:center}
-#stepMaps{display:grid;grid-template-columns:42fr 58fr;gap:clamp(20px,4vw,52px);width:min(1030px,100%);margin-top:10px}
-#preview{background-color:#0b151f;background-image:linear-gradient(#20344255 1px,transparent 1px),linear-gradient(90deg,#20344255 1px,transparent 1px);background-size:24px 24px;border:1px solid #304351;display:flex;flex-direction:column;justify-content:space-between;min-width:0}
-#mapPreview{width:100%;max-width:390px;margin:auto;display:block}
-#preview figcaption{display:flex;gap:16px;align-items:center;border-top:1px solid #304351;background:#101f2b;padding:14px 18px}
-#mapName{letter-spacing:3px;white-space:nowrap;color:var(--teal);font-size:21px}
-#mapDesc{color:#b2c2ca;font-size:12px;line-height:1.6}
+#stepMaps{display:grid;grid-template-columns:56fr 44fr;gap:clamp(22px,3vw,44px);width:min(1180px,100%);margin:auto 0}
+#preview{isolation:isolate;position:relative;min-width:0;overflow:hidden;background:#122133;box-shadow:0 26px 65px #0004;border:1px solid #718da653}
+#preview::before,#preview::after{position:absolute;inset:0;content:"";z-index:-1}
+#preview::before{background:var(--photo) center/cover}
+#preview::after{background:linear-gradient(180deg,#030e1e38,transparent 40%,#060f1b46 55%,#06121af7 100%)}
+#preview figcaption{position:absolute;bottom:0;left:0;width:100%;padding:clamp(22px,2.4vw,36px);display:grid;gap:11px;pointer-events:none}
+#mapName{letter-spacing:.09em;line-height:1.13;white-space:nowrap;color:#fff;font-size:clamp(40px,5vw,66px);font-weight:900}
+#mapDesc{color:#d0dce6;letter-spacing:.03em;font-size:14px;line-height:1.6}
+#siteList{display:flex;gap:7px;align-items:center;letter-spacing:2px;font:600 12px monospace;color:#bfffee}
+#siteList i{font:bold 13px/23px monospace;text-align:center;letter-spacing:0;width:23px;background:#adffe5;color:#09252d}
+#planBtn{position:absolute;top:16px;right:16px;width:clamp(135px,14vw,176px);padding:4px;background:#071827cf;cursor:zoom-in;border:1px solid #b9e5e697;color:#c4f6ee;transition:background .2s}
+#mapPreview{display:block;width:100%;height:auto}
+#planBtn span{display:block;font-size:11px;letter-spacing:2px;padding:2px 0 7px}
+#planBtn:hover{background:#0b222ff5}
+#planBtn[aria-expanded=true]{display:grid;justify-items:center;align-content:center;inset:0;width:100%;height:100%;background:#0a1a29f5;cursor:zoom-out;z-index:2}
+#planBtn[aria-expanded=true] canvas{width:min(100%,435px);height:auto;max-height:calc(100% - 24px);object-fit:contain}
+#photoIndex{position:absolute;top:20px;left:20px;font:600 12px monospace;letter-spacing:2px;background:#071626c7;border-left:3px solid #fb605e;padding:8px 12px}
 .choices{display:flex;flex-direction:column;justify-content:space-between;gap:14px;min-width:0}
 .choiceLabel{font-size:13px;color:#a9bbc6;letter-spacing:3px;display:flex;align-items:center;gap:10px}
 .choiceLabel::after{content:"";height:1px;background:#293b49;flex:1}
@@ -203,7 +214,15 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 
 /* ---------- Overlays ---------- */
 .overlay{position:fixed;inset:0;background:radial-gradient(ellipse at 50% 30%,#16232f 0%,#0a121a 70%);z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:auto;overflow-y:auto}
-#agentSelect{justify-content:flex-start;padding:34px 18px;box-sizing:border-box}
+#agentSelect{justify-content:flex-start;padding:clamp(24px,5vh,70px) max(22px,5vw) 26px;gap:clamp(18px,4vh,56px);background:linear-gradient(110deg,#081524f2,#0d1b2bf7 60%,#08131afc),var(--photo) center/cover;--teal:#74f2cd;--dim:#adc1cc}
+#agentSelect>*{flex-shrink:0}
+#lobbyNav{display:flex;align-items:center;gap:25px;width:min(1180px,100%);padding-bottom:20px;border-bottom:1px solid #acc9e02b}
+#agentSelect h1{font-size:clamp(16px,2vw,25px);letter-spacing:.12em;display:flex;align-items:center;gap:8px;white-space:nowrap;font-weight:900}
+#agentSelect h1::before{content:'';width:32px;height:31px;background:var(--teal);clip-path:polygon(0 0,100% 0,83% 30%,54% 30%,16% 100%,0 100%,27% 30%,0 30%);margin-right:2px}
+#agentSelect h1 span{color:var(--teal)}
+#selectSub{letter-spacing:.14em;color:#bbcdda;font-size:13px}
+#lobbyNav #gearBtn{position:static;margin-left:auto;padding:8px 17px;white-space:nowrap;border-color:#ffffff36;background:#15243880;color:#e0f0f7}
+#agentSelect .sub{letter-spacing:.04em;font-size:12px;line-height:2;width:min(1180px,100%);text-align:center;margin:0;padding-top:14px;border-top:1px solid #acc9e02b}
 .overlay h1{font-size:34px;letter-spacing:10px;font-weight:900}
 .overlay h1 span{color:var(--red)}
 .overlay .sub{color:var(--dim);letter-spacing:3px;font-size:13px;margin:8px 0 18px}
@@ -219,16 +238,50 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 .agentCard ul .k{color:var(--dim);font-size:9px;width:9px;flex:none}
 .agentCard ul b{color:var(--white);white-space:normal;overflow:visible;min-width:0;flex:1}
 .agentCard ul i{color:var(--dim);font-style:normal;font-size:9px;margin-left:auto;flex:none}
-#mapCards,#diffBtns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+#mapCards,#diffBtns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+#mapCards{grid-template-columns:repeat(3,minmax(0,1fr))}
+.choices #quickModes{margin:0;flex:0 0 auto}
+.choices #quickModes button{font-size:14px;min-height:43px;letter-spacing:.04em}
+.choices .stepBtns{margin-top:5px}
+.choices .stepBtns button{border-radius:0}
+.choices #toAgents{background:var(--teal);color:#10252d;transition:background .2s}
+.choices #toAgents:hover{background:#c4ffeb}
+#agentSelect button:focus-visible,.agentCard:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.choices .choiceLabel{font-size:14px;letter-spacing:.11em;color:#d5e5eb}
+.choices .choiceLabel::after{background:#ffffff22}
+.choices .obsBtn{border-color:#8093a6;color:#e9f4ff}
+#stepAgents{width:min(1240px,100%)}
+#stepAgents #agentCards{width:100%}
+#agentTools{justify-content:space-between;width:100%}
+.agentCard{border-top:2px solid var(--ac);background:linear-gradient(140deg,#17293b,#0e1b2a)}
+.agentCard .portrait{background:linear-gradient(125deg,#0b1421 20%,color-mix(in srgb,var(--ac) 42%,#122337));border-bottom:1px solid #ffffff21}
+.agentCard h2{color:var(--ac);letter-spacing:.04em}
+.agentCard:hover{border-color:var(--ac);box-shadow:0 12px 24px #0006;transform:translateY(-3px)}
+.agentCard ul li{border-bottom:1px solid #d2f7ff10}
+.agentCard ul .k{color:var(--ac)}
+#buyMenu{border-top:3px solid var(--teal);box-shadow:0 24px 80px #0008}
+.bitem.owned{background:linear-gradient(110deg,#184143,#0e252d)}
+.bitem .profile{position:absolute;right:7px;top:8px;width:36%;height:23px;color:#b0c6d5}
+.bitem:hover .profile,.bitem.owned .profile{color:var(--teal)}
+#hpBox,#ammoBox,#minimapBox,#ultBox,#moneyBox,#abilityBox>div{background:linear-gradient(115deg,#09192aee,#11253cce);box-shadow:0 4px 12px #0002}
+#minimapBox{border:1px solid #ace2ed57}
+#abilityBox>div{border-top:2px solid #92d7d4}
+#abilityBox>div.ready{border-color:#ffd686}
+
 .mapCard,.diffBtn{background:#142330;border:1px solid #2a3c49;cursor:pointer;color:var(--white);transition:background .15s,border-color .15s}
-.mapCard{position:relative;padding:19px 0 15px}
-.mapCard:hover,.diffBtn:hover{border-color:var(--teal)}
-.mapCard.sel{border-color:var(--teal);background:#15343d;color:var(--teal)}
-.mapCard h3{font-size:16px;letter-spacing:3px}
-.mapCard span{position:absolute;top:4px;left:7px;color:#748e9f;font-size:10px;font-variant-numeric:tabular-nums}
-.mapCard.sel span{color:var(--teal)}
+#mapCards .mapCard{isolation:isolate;position:relative;overflow:hidden;height:clamp(94px,13.2vh,148px);padding:0;background:#172f43;display:flex;align-items:flex-end;text-align:left;border-color:#b6daf644}
+.mapCard::before,.mapCard::after{position:absolute;content:"";inset:0;z-index:-1}
+.mapCard::before{background:var(--tile) center/cover;transition:transform .25s,filter .25s;filter:saturate(.72) brightness(.83)}
+.mapCard::after{background:linear-gradient(170deg,#06162728,transparent 33%,#041221eb 100%)}
+.mapCard:hover::before,.mapCard.sel::before{filter:none;transform:scale(1.06)}
+#mapCards .mapCard.sel{outline:2px solid var(--teal);outline-offset:-2px}
+#mapCards .mapCard:hover,.diffBtn:hover{border-color:var(--teal)}
+.mapCard h3{font-size:17px;margin:0 0 11px 13px;letter-spacing:.1em;text-shadow:0 2px 8px #000}
+.mapCard span{position:absolute;top:7px;left:8px;color:#f2fbff;font:bold 10px/17px monospace;padding:1px 5px;background:#091622be}
+.mapCard.sel span{background:var(--teal);color:#061a25}
+.mapCard.sel h3{color:var(--teal)}
 .diffBtn{padding:10px 0;font-size:14px;letter-spacing:2px;color:#b3c1ca}
-.diffBtn.sel{border-color:var(--red);color:var(--white);background:#2a1a20}
+.diffBtn.sel{border-color:var(--teal);color:var(--teal);background:#163334}
 #gearBtn{position:absolute;top:18px;right:24px;font-size:14px;color:var(--dim);cursor:pointer;letter-spacing:2px;border:1px solid #24333f;padding:6px 16px;background:#131e29}
 #gearBtn:hover{color:var(--white);border-color:var(--teal)}
 #lockHint{position:fixed;inset:0;z-index:35;display:grid;place-items:center;background:rgba(5,10,15,.73);backdrop-filter:blur(6px);pointer-events:auto}
@@ -272,15 +325,25 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 }
 @media (max-width:800px){
   #stepMaps{display:flex;flex-direction:column;gap:16px;max-width:580px}
-  #preview{flex-direction:row}
-  #mapPreview{width:48%;margin:0;align-self:center}
-  #preview figcaption{flex-direction:column;justify-content:center;align-items:start;gap:6px;width:52%;border-left:1px solid #304351;border-top:0;padding:12px}
-  #mapDesc{font-size:11px}
+  #preview{height:clamp(205px,30vh,300px)}
+  #preview figcaption{padding:15px;gap:5px}
+  #mapName{font-size:31px}
+  #mapDesc{font-size:11px;max-width:64%}
+  #planBtn{width:32%;top:10px;right:10px;max-width:140px}
+  #planBtn[aria-expanded=true]{max-width:none;display:flex;flex-direction:column;align-items:center}
+  #planBtn[aria-expanded=true] canvas{height:calc(100% - 24px)}
+  #photoIndex{top:12px;left:12px;padding:5px 7px}
+  #lobbyNav{padding-bottom:12px}
+  #selectSub{display:none}
+  #agentSelect{padding:20px 14px;gap:15px}
+  #agentSelect h1{font-size:14px;letter-spacing:.04em;gap:5px}
+  #agentSelect h1::before{width:21px;height:21px}
+  #lobbyNav #gearBtn{padding:6px 9px;font-size:12px}
+  #mapCards .mapCard{height:clamp(65px,9vh,92px)}
+  #mapCards h3{font-size:14px;margin:8px}
   .choices{gap:10px}
   #mapCards,#diffBtns{gap:6px}
-  .mapCard{padding:13px 0}
-  .mapCard h3{font-size:15px}
-  .mapCard span{display:none}
+  .mapCard span{font-size:9px;top:5px;left:5px;line-height:14px}
   .choices .stepBtns{margin-top:4px}
   #agentTools button{font-size:12px;padding:7px 9px}
   #agentCards{grid-template-columns:repeat(auto-fill,minmax(148px,1fr))}
@@ -293,7 +356,8 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
   .bgrid{grid-template-columns:repeat(auto-fit,minmax(128px,1fr))}
 }
 @media (max-width:600px){
-  #agentSelect{padding-top:54px}
+  #radioHint{bottom:164px;left:9px}
+  .bitem .profile{width:30%}
   .overlay .sub{letter-spacing:1px;line-height:1.7;text-align:center;margin-bottom:6px}
   .overlay h1{font-size:20px;letter-spacing:4px}
   #gearBtn{top:10px;right:12px}
@@ -325,12 +389,21 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
   #abilityBox{bottom:82px;transform:translateX(-50%) scale(.68);transform-origin:bottom center;gap:5px}
   #helpTip{bottom:130px;max-width:88vw;text-align:center;font-size:9px;letter-spacing:1px}
 }
+#radio,#radioHint{position:absolute;left:24px;top:54%;transform:translateY(-50%);border-left:3px solid #60f1ce;background:linear-gradient(90deg,#071623ee,#0d2038dc);font-size:14px;padding:14px 17px;box-shadow:0 10px 42px #030e1e44;z-index:4;color:#eefafa}
+#radio{min-width:180px;max-height:84vh}#radioHint{top:auto;bottom:219px;transform:none;font-size:12px;padding:7px 12px}
+#radio small{float:right;color:#acbdc6}#radio strong{color:#70f0d3;letter-spacing:2px}
+#commandList{margin-top:10px;border-top:1px solid #ffffff22}#commandList div{margin-top:min(9px,1.15vh)}
+#radio kbd,#radioHint kbd{display:inline-block;text-align:center;background:#d5f7f6;color:#143346;width:20px;line-height:20px;margin-right:11px;font:bold 13px/20px monospace;border-radius:3px}
+@media(max-height:812px),(max-width:1100px){#commandList{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}}
+@media(max-width:1100px) and (min-width:601px){#radio{left:232px}#radioHint{bottom:130px;left:155px}}
+@media(max-height:675px) and (min-width:601px){#radio{top:49%;left:230px}#radioHint{bottom:130px;left:155px}}
+@media(max-width:600px){#radio{padding:10px 12px;left:10px}#radioHint{bottom:155px;left:10px}}
 </style>
 <script type="importmap">
 {
   "imports": {
     "three": "./vendor/three/three.module.min.js",
-    "tactical-protocol": "./dist/game-CDJSN56C.js"
+    "tactical-protocol": "./dist/game-UGUHWVYC.js"
   }
 }
 </script>
@@ -339,6 +412,8 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 <div id="app"></div>
 
 <div id="hud" class="hidden">
+  <div id="radio" class="hidden"><strong>小队指令</strong><small>Z 收起</small><div id="commandList"></div></div>
+  <div id="radioHint" class="hidden"><kbd>Z</kbd><span id="radioLabel"></span></div>
   <div id="topbar">
     <div>
       <div class="scorebox" id="scoreAlly">0</div>
@@ -407,13 +482,19 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 </div>
 
 <div id="agentSelect" class="overlay">
-  <button id="gearBtn">⚙ 设置</button>
-  <h1>TACTICAL <span>PROTOCOL</span></h1>
-  <div class="sub" id="selectSub">第 1 步 · 选择地图与难度</div>
+  <header id="lobbyNav">
+    <h1>TACTICAL <span>PROTOCOL</span></h1>
+    <div id="selectSub"></div>
+    <button id="gearBtn">⚙ 设置</button>
+  </header>
   <div id="stepMaps">
     <figure id="preview">
-      <canvas id="mapPreview" width="760" height="760" aria-label="地图平面图"></canvas>
-      <figcaption><strong id="mapName"></strong><span id="mapDesc"></span></figcaption>
+      <div id="photoIndex"></div>
+      <button id="planBtn" aria-expanded="false">
+        <canvas id="mapPreview" width="760" height="760" aria-label="地图平面图"></canvas>
+        <span>放大战术图</span>
+      </button>
+      <figcaption><div id="siteList"></div><strong id="mapName"></strong><span id="mapDesc"></span></figcaption>
     </figure>
     <div class="choices">
       <div class="choiceLabel">作战地图<span>5 V 5</span></div>
@@ -432,14 +513,14 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
     </div>
     <div id="agentCards"></div>
   </div>
-  <div class="sub" style="margin-top:22px">WASD 移动 · Shift 静步 · Ctrl 蹲 · 左键开火 · 右键瞄准 · R 换弹 · B 购买 · C/Q/E 技能 · X 大招 · F 安放/拆除/拾取 · Tab 计分板 · P 暂停</div>
+  <div class="sub">Z 小队指令 · WASD 移动 · Shift 静步 · Ctrl 蹲 · 左键开火 · 右键瞄准 · R 换弹 · B 购买 · C/Q/E 技能 · X 大招 · F 安放/拆除/拾取 · Tab 计分板 · P 暂停</div>
 </div>
 
 <div id="lockHint" class="hidden">
   <section>
     <h2>比赛暂停</h2>
     <div id="pauseInfo"></div>
-    <small>4 / 5 / 6 进攻 A / B / C · T 集结<br>G 丢枪 · Shift + G 放下 Spike</small>
+    <small>Z 小队指令 · 数字键选择 · T 集结<br>G 丢枪 · Shift + G 放下 Spike</small>
     <button class="enterBtn">继续比赛 [P]</button>
     <button id="lockSettings">设置</button>
     <button id="restartMatch">重新开局</button>

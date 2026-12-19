@@ -5,7 +5,8 @@ import { PNG } from 'pngjs';
 
 const url=process.env.GAME_URL||'http://127.0.0.1:8080';
 const output=new URL('../output/ai-sim/',import.meta.url);
-const allMaps=[['yunque','云阙'],['chaomen','潮门'],['chilian','赤炼'],['jingcheng','镜城'],['longji','龙脊']];
+import {MAPS} from '../src/mapData.js';
+const allMaps=MAPS.map(m=>[m.id,m.name]);
 const maps=process.env.SIM_MAP?allMaps.filter(([id])=>id===process.env.SIM_MAP):allMaps;
 const activeStates=new Set(['advance','execute','fetch','retake','regroup','fallback','hunt','loot']);
 await mkdir(output,{recursive:true});
@@ -29,7 +30,8 @@ function assertCanvasPixels(buffer,label){
 
 const browser=await chromium.launch({headless:true,args:['--use-gl=angle','--use-angle=swiftshader']});
 try{
-  for(const [mapIndex,[id,name]] of maps.entries()){
+  for(const [id,name] of maps){
+    const mapIndex=allMaps.findIndex(([key])=>key===id);
     const page=await browser.newPage({viewport:{width:1280,height:800}});
     const errors=watchErrors(page);
     await page.addInitScript(({seed})=>{
@@ -37,13 +39,20 @@ try{
       Math.random=()=>{value=(value+0x6D2B79F5)>>>0;let t=value;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;};
     },{seed:73019+mapIndex*997});
     await page.goto(url,{waitUntil:'domcontentloaded'});
-    assert.equal(await page.locator('.mapCard').count(),16,'map card count');
+    assert.equal(await page.locator('.mapCard').count(),allMaps.length,'map card count');
     const card=page.locator('.mapCard').filter({has:page.getByRole('heading',{name,exact:true})});
     assert.equal(await card.count(),1,`${name} selection card`);
     await card.click();
-    await page.locator('.obsBtn').click();
+    await page.evaluate(async()=>{
+      const {G}=await import('tactical-protocol');
+      document.querySelector('.obsBtn').click();
+      G.paused=true;
+    });
     await page.waitForSelector('#app canvas');
-    await page.evaluate(()=>window.advanceTime(30500));
+    await page.evaluate(async()=>{
+      const {G}=await import('tactical-protocol');
+      G.paused=false;window.advanceTime(30500);G.paused=true;
+    });
     let state=JSON.parse(await page.evaluate(()=>window.render_game_to_text()));
     assert.equal(state.map,id);
     assert.equal(state.mode,'live',`${id} enters live phase`);
@@ -54,16 +63,21 @@ try{
     });
 
     const attackStates=new Set(),defenseStates=new Set();
+    const history=[];
     const motion=new Map(),failures=[],failureDetails=[];
     let planted=false,elapsed=0;
     for(let sample=0;sample<100;sample++){
-      await page.evaluate(()=>window.advanceTime(500));
-      state=JSON.parse(await page.evaluate(()=>window.render_game_to_text()));
+      state=JSON.parse(await page.evaluate(async render=>{
+        const {G}=await import('tactical-protocol');
+        G.paused=false;window.advanceTime(500,render);G.paused=true;
+        return window.render_game_to_text();
+      },sample%10===0));
       elapsed+=.5;
+      if(sample%2===0)history.push(state);
       for(const ent of state.entities){
         if(!ent.ai)continue;
         (ent.team==='ally'?attackStates:defenseStates).add(ent.ai.state);
-        if(ent.ai.state==='retake'||ent.ai.state==='defuse')planted=true;
+        if(state.spike?.state==='planted')planted=true;
         if(!ent.ai.goal)continue;
         const horizontal=Math.hypot(ent.x-ent.ai.goal.x,ent.z-ent.ai.goal.z);
         // 快照只保留一位小数，按分米比较，避免 3.6 - 2.8 被判作超过 0.8 米。
@@ -91,6 +105,7 @@ try{
       if(state.mode==='end'&&elapsed>8)break;
     }
 
+    await writeFile(new URL('history-'+id+'.json',output),JSON.stringify(history));
     if(failureDetails.length)await writeFile(new URL(`failures-${id}.json`,output),JSON.stringify(failureDetails,null,2));
     assert.deepEqual(failures,[],`${id} navigation progress`);
     assert.ok(attackStates.has('advance'),`${id} attackers advance`);
@@ -98,6 +113,10 @@ try{
     assert.ok(defenseStates.has('post')||defenseStates.has('hunt'),`${id} defenders establish posts`);
     if(planted)assert.ok(defenseStates.has('retake')||defenseStates.has('defuse'),`${id} defenders retake`);
 
+    await page.evaluate(async()=>{
+      const {G}=await import('tactical-protocol');
+      G.renderer.render(G.scene,G.camera);
+    });
     const canvas=page.locator('#app canvas');
     const gameplay=await canvas.screenshot({path:new URL(`gameplay-${id}.png`,output).pathname});
     assertCanvasPixels(gameplay,`${id} gameplay`);
@@ -116,7 +135,7 @@ try{
     const mobile=await page.screenshot({path:new URL(`mobile-${id}.png`,output).pathname});
     assertCanvasPixels(mobile,`${id} mobile`);
 
-    if(id==='yunque'){
+    if(id==='meridian'){
       const cleanup=await page.evaluate(async()=>{
         const {G,targetRing,startRound}=await import('tactical-protocol');
         targetRing(G.ents[0].pos,3,2600);
@@ -132,7 +151,7 @@ try{
     console.log(`${id}: ${elapsed.toFixed(1)}s, attack=${[...attackStates].join(',')}, defense=${[...defenseStates].join(',')}`);
     await page.close();
   }
-  console.log('AI simulation passed for five vertical maps.');
+  console.log('AI simulation passed for all selected maps.');
 }finally{
   await browser.close();
 }

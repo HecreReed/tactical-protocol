@@ -1,12 +1,14 @@
 # Tactical Protocol
 
-[在线试玩](https://hecrereed.github.io/tactical-protocol/) · 浏览器单机 5v5 战术射击。提供 16 张地图、30 名角色和 AI 观战模式。标准模式先赢 13 回合，快速模式先赢 5 回合。
+[在线试玩](https://hecrereed.github.io/tactical-protocol/) · 浏览器单机 5v5 战术射击。6 张地图，30 名角色，20 把枪。可观战 AI 对局。标准 13 胜，快速 5 胜。
 
-![遗迹进攻方出生区，左侧通往 B 点，右侧通往 A 点](docs/screenshots/yiji.png)
+![重庆进攻方出生区与矢量的失重区](docs/screenshots/chongqing.png)
+
+重庆、兰庭、沉箱港设两处包点，浮冰站、日晷城设三处。子午环有 A、B、C、D 四点。选图时点击右上角放大战术图。
 
 | 操作 | 按键 |
 | --- | --- |
-| 移动、跳跃、静步、蹲下 | WASD、空格、Shift、Ctrl 或 Z |
+| 移动、跳跃、静步、蹲下 | WASD、空格、Shift、Ctrl |
 | 射击、瞄准、换弹 | 左键、右键、R |
 | 主武器、副武器、近战 | 1、2、3 |
 | 购买、出售本轮所购物品、提前开局 | B、商店右键、Enter |
@@ -14,15 +16,19 @@
 | 捡枪、回收装置 | 靠近按 F |
 | 安放或拆除 Spike、扶起倒地队友 | 按住 F |
 | 丢枪、放下 Spike | G、Shift + G |
-| 指挥进攻、呼叫集结 | 4 / 5 / 6 对应 A / B / C，T 集结 |
+| 小队指令 | 按 Z，再按数字键。再按 Z 收起 |
+| 进攻或布防 | Z 后按 1 / 2 / 3 / 4 选 A / B / C / D |
+| 集结、架枪、分路 | Z 后按 5 / 6 / 7 |
+| 静步、快速行动、自由行动 | Z 后按 8 / 9 / 0 |
+| 直接选点、集结 | 4 / 5 / 6 / 7、T |
 | 计分板、暂停和设置 | 按住 Tab、P |
 | 观战时切换目标和视角 | 空格、V |
 
-推荐桌面键鼠。浏览器拒绝锁定鼠标时可用方向键转向，手机端适合观战。按 P 打开设置，分别调整灵敏度、开镜倍率、准星、阴影和画质。设置保存在当前浏览器中。
+关掉商店即可下令。安放后队友自动守包或回防。鼠标未锁定时可用方向键转向。按 P 调整灵敏度、开镜倍率和准星。
 
 Vector（矢量）可以隔空拾取武器和 Spike。C 投掷折光弹，Q 向前腾跃，E 牵引同层敌人，X 让目标区域内的敌人短暂浮空。其他角色的技能说明见选人卡，悬停可查看技能名称。
 
-![潮门的吊机、厂房与进攻路线](docs/screenshots/chaomen.png)
+![子午环 D 点进攻与小队指令](docs/screenshots/meridian.png)
 
 ## 本地运行
 
@@ -37,7 +43,7 @@ npm start
 
 ## 验证
 
-`npm test` 检查技能、伤害、导航与回合规则。`npm run validate` 检查购买区和关键路线。以下浏览器测试需要保持本地服务器运行，其他端口用 `GAME_URL` 指定。
+`npm test` 检查技能、伤害、导航与回合规则。`npm run validate` 检查购买区和关键路线。用 `node tools/map_photos.mjs` 更新选图实景。以下浏览器测试需要保持本地服务器运行，其他端口用 `GAME_URL` 指定。
 
 ```sh
 npx playwright install chromium
@@ -51,7 +57,7 @@ npm run simulate
 | 模块 | 职责 |
 | --- | --- |
 | `main.js`、`state.js`、`game.js` | 游戏循环、共享状态、经济与回合 |
-| `mapData.js`、`map.js`、`scenery.js` | 地图布局、碰撞与导航、场景建模 |
-| `player.js`、`combat.js`、`bots.js` | 输入、武器、命中和 AI |
+| `mapData.js`、`map.js`、`scenery.js`、`skyline.js` | 地图布局、碰撞与导航、场景建模 |
+| `player.js`、`combat.js`、`bots.js`、`radio.js` | 输入、武器、命中和 AI |
 | `agentCatalog.js`、`abilities.js`、`agentMechanics.js` | 角色配置、施法、资源与持续效果 |
-| `effects.js`、`audio.js`、`hud.js` | 特效、声音、商店和战术界面 |
+| `models.js`、`abilityVisuals.js`、`effects.js`、`hud.js` | 模型、技能特效、商店与战术界面 |

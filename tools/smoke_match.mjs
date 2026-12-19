@@ -17,8 +17,8 @@ try {
   await page.goto(url);
   await page.waitForSelector('.mapCard');
   await page.keyboard.press('Tab');
-  await page.click('.mapCard:nth-child(12)');
-  assert.equal(await page.textContent('#mapName'),'云阙');
+  await page.click('.mapCard:nth-child(2)');
+  assert.equal(await page.textContent('#mapName'),'子午环');
   await shot('preview');
   await page.setViewportSize({width:390,height:844});
   await shot('mobile');
@@ -144,6 +144,18 @@ try {
   await step(500);
   assert.equal((await state()).observer.firstPerson,false);
   await shot('observer');
+  assert.ok(await page.isVisible('#observerName'));
+  page.once('dialog',d=>d.accept());
+  await page.keyboard.press('p');
+  await page.click('#changeAgent');
+  await page.locator('.agentCard').filter({hasText:'Vector'}).click();
+  await page.waitForSelector('#buyMenu');
+  await page.keyboard.press('Enter');
+  await step(2500);
+  assert.equal((await state()).player.agent,'vector');
+  assert.ok(await page.isHidden('#observerName'));
+  assert.ok(await page.isVisible('#abilityBox'));
+  await shot('observer-to-player');
   assert.deepEqual(errors,[]);
   console.log('Match smoke passed: setup, shop, controls, pause, combat, Spike, round transition, match end, restart and observer.');
 } finally {

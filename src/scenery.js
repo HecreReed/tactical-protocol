@@ -1,23 +1,14 @@
+import { buildChongqing } from './skyline.js';
 import * as T from 'three';
 
 // 同一主题共用结构件，按地图选择墙面、梁柱、屋顶、强调色和铺装。
 const palettes={
-  yiji:     ['court',0xe8c18e,0xa24934,0x335660,0x47bcb1,'tile'],
-  gumiao:   ['court',0xe0d4ad,0x834136,0x285348,0xf0ab50,'tile'],
-  sixiang:  ['court',0xe0c9be,0x682e43,0x403959,0xf7bf66,'tile'],
-  yunque:   ['court',0xf1dfbf,0xb13b2b,0x254863,0xeda444,'tile'],
-  chaomen:  ['port',0xbbd6d5,0x264c60,0x195469,0x28b6aa,'deck'],
-  tiangang: ['port',0xdaddd8,0x364964,0x287091,0xf1aa41,'deck'],
-  chilian:  ['port',0xcab5a6,0x4f4851,0x743935,0xf46635,'deck'],
-  jingcheng:['city',0xbdd1df,0x294961,0x436276,0x34c9d7,'stone'],
-  santa:    ['city',0xe9c6ad,0x77576a,0x614d62,0xffae52,'tile'],
-  huanjie:  ['city',0x9bafc3,0x394362,0x424263,0xb992fb,'asphalt'],
-  tianshu:  ['city',0x9aaeca,0x263651,0x355079,0x6cd7fe,'stone'],
-  rongcheng:['port',0xc6aaa0,0x53424a,0x703e32,0xff813e,'asphalt'],
-  liexia:   ['ridge',0xcab7a5,0x434953,0x674b42,0xe9683a,'stone'],
-  xuefeng:  ['ridge',0xdae5ed,0x4a697e,0x496278,0x52bcf1,'snow'],
-  longji:   ['ridge',0xc6cbb4,0x45574a,0x38535a,0xe5b64c,'terrace'],
-  chongqing:['ridge',0xe5c6a8,0x5e4e4b,0x594439,0xf39037,'terrace'],
+  chongqing:['city',0x677493,0x30375a,0x24264b,0xff8851,'asphalt'],
+  meridian: ['city',0xbed0d5,0x274258,0x305271,0x37eac9,'stone'],
+  orchid:   ['court',0xf0ddba,0xa74034,0x234757,0xffbd4a,'tile'],
+  iceberg:  ['ridge',0xd3e4ef,0x355577,0x506582,0x29c2f7,'snow'],
+  ballast:  ['port',0xc6cdca,0x314960,0x27627e,0xff812c,'deck'],
+  solstice: ['court',0xe7bc9b,0x713e59,0x4c385b,0xff8841,'terrace'],
 };
 
 export function surfaceTheme(id){ return palettes[id][5]; }
@@ -35,12 +26,13 @@ function texture(w,h,paint){
 function sky(scene,md,rnd){
   const tex=texture(2048,1024,(g,w,h)=>{
     const grad=g.createLinearGradient(0,0,0,h*.53);
-    const blue=new T.Color(md.sky.top).lerp(new T.Color(0x418acc),.28);
+    const blue=new T.Color(md.sky.top).lerp(new T.Color(0x418acc),md.id==='chongqing'?.08:.28);
     grad.addColorStop(0,md.sky.top);
     grad.addColorStop(.66,'#'+blue.getHexString());
     grad.addColorStop(.91,md.sky.mid);
     grad.addColorStop(1,md.sky.bot);
     g.fillStyle=grad;g.fillRect(0,0,w,h);
+    if(md.id==='chongqing')return;
     for(let i=0;i<58;i++){
       const x=rnd()*w,y=260+rnd()*227,r=20+rnd()*95;
       const cloud=g.createLinearGradient(0,y-r*.42,0,y+2);
@@ -208,7 +200,7 @@ export function buildScenery(scene,md,walls,size,steps,maps){
       g.fillStyle='#1b313b';g.fillRect(0,0,384,192);
       g.fillStyle='#ffca76';g.fillRect(0,0,10,192);
       g.fillStyle='#f5ecd6';g.font='bold 108px Arial';g.textAlign='center';
-      g.fillText(label,192,133);
+      g.fillText(label,192,133,345);
     })});
   }
   function elevation(x,z,len,yaw,H,outer){
@@ -236,7 +228,8 @@ export function buildScenery(scene,md,walls,size,steps,maps){
       if(isRoute)posted.add(direction);
       if((isRoute || (nearSite && paint<.34)) && w>=3.1){
         const names=Object.keys(md.sites).sort((a,b)=>md.sites[a].plant[0]-md.sites[b].plant[0]);
-        const left=cs>0?names[0]:names.at(-1), right=cs>0?names.at(-1):names[0];
+        if(cs<0)names.reverse();
+        const left=names.slice(0,Math.ceil(names.length/2)).join('·'),right=names.slice(Math.ceil(names.length/2)).join('·');
         const text=isRoute?(ax*cs<0?'‹  '+left:right+'  ›'):nearSite[0];
         add(u,2.1,.077,2.55,1.28,.055,0xffffff,plaque(text));
         add(u,2.84,.09,2.8,.12,.28,wood);
@@ -354,7 +347,14 @@ export function buildScenery(scene,md,walls,size,steps,maps){
     for(const side of [t,b])for(let i=l+.5;i<r-.4;i+=1.6)
       part(i,.014,side+(side===t?.36:-.36),.7,.025,.13,color);
     const decal=new T.Mesh(new T.PlaneGeometry(5,5),new T.MeshBasicMaterial({map:maps.letter(k),transparent:true,depthWrite:false,toneMapped:false}));
-    decal.rotation.x=-Math.PI/2;decal.position.set(site.plant[0],.018,site.plant[1]);scene.add(decal);
+    decal.rotation.x=-Math.PI/2;decal.position.set(site.plant[0],(site.plant[2]||0)+.018,site.plant[1]);scene.add(decal);
+    if(md.id==='meridian'){
+      const color={A:0xff765f,B:0x42f1dd,C:0xffbe55,D:0xc49aff}[k];
+      const beacon=new T.TorusGeometry(3,.13,6,48);
+      part(x,10,z,1,1,1,color,0,0,lit,beacon);
+      part(x,10,z,3.3,1.8,.1,0xffffff,0,0,plaque(k));
+      for(const sign of [-1,1])part(x+sign*3,10,z,.085,4,.085,color,0,0,lit);
+    }
   }
 
   // 远景按区域塑造天际线，地标在可走区外。
@@ -384,7 +384,7 @@ export function buildScenery(scene,md,walls,size,steps,maps){
       part(x+13,h-9,z,5.4,2.4,2.4,0xc04e33);
     }else if(ridge){
       part(x,h*.24,z,11,h*.7,10,0x657580,0,0,solid,rock);
-      for(let i=0;i<4;i++)part(x-5+i*3,h*.8+rnd()*2,z,5,6,5,md.id==='xuefeng'?0xeefaff:0x62776d,0,0,solid,rock);
+      for(let i=0;i<4;i++)part(x-5+i*3,h*.8+rnd()*2,z,5,6,5,md.id==='iceberg'?0xeefaff:0x62776d,0,0,solid,rock);
       part(x,h+3,z,.42,12,.42,wood);
       part(x,h+7,z,4,.35,.4,wood);
       part(x,h+5.8,z,3,.3,.4,wood);
@@ -397,23 +397,34 @@ export function buildScenery(scene,md,walls,size,steps,maps){
       part(x,h+6,z,.29,7,.29,shade);
     }
   }
-  for(let i=0;i<50;i++){
+  const night=md.id==='chongqing';
+  if(night)scene.userData.transit=buildChongqing(scene,part,lit,texture,rnd);
+  if(md.id==='meridian'){
+    const hoop=new T.TorusGeometry(16,.22,8,72);
+    for(const [y,r] of [[21,1],[21,.88],[21,.82]])part(0,y,-3,r,r,r,accent,0,0,lit,hoop);
+    for(const sign of [-1,1]){
+      part(sign*16,15,-3,.32,14,.32,wood);
+      part(sign*15,14,-3,.16,9,.16,accent,0,0,lit);
+    }
+  }
+  if(!night)for(let i=0;i<50;i++){
     const a=i*Math.PI*2/50;
     const r=135+rnd()*39,h=12+rnd()*(ridge?33:20);
     part(Math.cos(a)*r,0,Math.sin(a)*r,24+rnd()*21,h,34,0x698196,a,.16,solid,rock);
   }
-  for(const sign of [-1,1]){
+  if(!night)for(const sign of [-1,1]){
     for(const x of [-56,9,54])landmark(x*sign,sign*88,(20+12*rnd())*(style==='city'?1.8:port?1.46:1));
     for(const z of [-43,28])landmark(sign*88,z,18+9*rnd());
   }
-  for(let i=0;i<64;i++){
+  if(!night)for(let i=0;i<64;i++){
     const x=(rnd()-.5)*123,z=(rnd()-.5)*118;
-    if(md.open.some(([l,t,r,b])=>x>=l-1.4&&x<=r+1.4&&z>=t-1.4&&z<=b+1.4))continue;
+    const padding=style==='city'?6.8:1.4;
+    if(md.open.some(([l,t,r,b])=>x>=l-padding&&x<=r+padding&&z>=t-padding&&z<=b+padding))continue;
     const h=4+rnd()*6;
     if(court||ridge){
       part(x,4+h*.23,z,.49,h*.53,.55,0x60483e,0,0,solid,pipe);
       if(ridge){
-        for(let k=0;k<3;k++)part(x,4+h*(.42+k*.21),z,2.28-k*.36,h*.56,2.28-k*.36,k===2&&md.id==='xuefeng'?0xf0fafa:0x39695e,0,0,solid,cone);
+        for(let k=0;k<3;k++)part(x,4+h*(.42+k*.21),z,2.28-k*.36,h*.56,2.28-k*.36,k===2&&md.id==='iceberg'?0xf0fafa:0x39695e,0,0,solid,cone);
       }else{
         const pink=rnd()<.38;
         for(let k=0;k<7;k++)part(x+Math.cos(k)*1.6,4+h*.48+rnd()*1.6,z+Math.sin(k)*1.6,2.6,1.6,2.4,

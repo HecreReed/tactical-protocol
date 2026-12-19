@@ -1,3 +1,4 @@
+import { animate,cloud,field,column,shards } from './abilityVisuals.js';
 import * as THREE from 'three';
 import { G } from './state.js';
 import { V3 } from './utils.js';
@@ -27,6 +28,7 @@ export function tracer(from,to,color=0xffe9a0){
   const p = t.line.geometry.attributes.position.array;
   p[0]=from.x;p[1]=from.y;p[2]=from.z;p[3]=to.x;p[4]=to.y;p[5]=to.z;
   t.line.geometry.attributes.position.needsUpdate = true;
+  t.line.frustumCulled=false;
   t.line.material.color.setHex(color);
   t.line.material.opacity = .95;
   t.line.visible = true; t.active = true; t.life = .07;
@@ -48,56 +50,81 @@ function getFlash(color, size){
 export function impactFX(p){ const f=getFlash(0xe0e0d8,.09); f.mesh.position.copy(p); f.life=f.max=.1; }
 export function bloodFX(p){ const f=getFlash(0xc02030,.16); f.mesh.position.copy(p); f.life=f.max=.16; }
 export function muzzleFX(p){ const f=getFlash(0xffd070,.12); f.mesh.position.copy(p); f.life=f.max=.055; f.grow=2.5; }
-export function teleportFX(p){ const f=getFlash(0x8040d0,.55); f.mesh.position.copy(p).y+=1; f.life=f.max=.4; f.grow=5; }
-export function flashFX(p){ const f=getFlash(0xffffff,.5); f.mesh.position.copy(p); f.life=f.max=.45; f.grow=18; }
+function ripple(pos,radius,color,duration,kind,follow=null){
+  if(!scene)return;
+  const mesh=shards(color,radius,kind);
+  mesh.position.copy(pos);scene.add(mesh);
+  G.transientFX.push({mesh,type:kind,born:G.now,until:G.now+duration,follow});
+}
 
-// ---- smokes ----
-const smokeMat = new THREE.MeshStandardMaterial({color:0xdce2ea, roughness:1, transparent:true, opacity:.985, flatShading:false, side:THREE.DoubleSide});
-export function spawnSmoke(pos, r, dur){
-  // 主体 + 内部发光核，营造体积感
-  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(r*.55, 2),
-    new THREE.MeshBasicMaterial({color:0xffffff, transparent:true, opacity:.18, depthWrite:false}));
-  const mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 2), smokeMat.clone());
-  mesh.position.copy(pos).y += r*0.5;
-  core.position.copy(mesh.position);
-  mesh.scale.setScalar(.1); core.scale.setScalar(.1);
-  scene.add(mesh); scene.add(core);
-  const s = {pos:mesh.position.clone(), r, until:G.now+dur, mesh, core, born:G.now};
+export function castFX(ent,def,color){
+  const intent=def.intent;
+  if(intent==='escape')ripple(ent.pos,.73,color,.52,'lift');
+  if(intent==='ultimate')ripple(ent.pos,1.66,color,.82,'lift',ent);
+  if(intent==='info')targetRing(ent.pos,1.25,500,color,ent);
+  if(intent==='heal')healingFX(ent);
+  if(intent==='entry'||intent==='weapon')ripple(ent.pos,.62,color,.47,'pull',ent);
+}
+
+export function healingFX(ent){
+  if(G.transientFX.some(f=>f.follow===ent&&f.type==='heal'))return;
+  ripple(ent.pos,.53,0x50ffc2,.86,'heal',ent);
+}
+export function gravityFX(pos,r,lift){
+  ripple(pos,r,0x36ffcd,lift?2:1.6,lift?'lift':'pull');
+  targetRing(pos,r,lift?2000:1600,0x25e6bc);
+}
+export function teleportFX(p){
+  ripple(p,1.16,0xb888ff,.64,'lift');
+  targetRing(p,1.14,610,0x9672ff);
+}
+export function flashFX(p){
+  ripple(p,2.2,0xffe79d,.39,'burst');
+  const f=getFlash(0xfff8c7,.26);f.mesh.position.copy(p);f.life=f.max=.22;f.grow=3;
+}
+
+export function spawnSmoke(pos,r,dur,color=0x889fda){
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(r,28,18),cloud(color));
+  mesh.position.copy(pos).y+=r*.5;
+  const core=new THREE.Mesh(new THREE.RingGeometry(r*.83,r*.87,56),
+    new THREE.MeshBasicMaterial({color,side:THREE.DoubleSide,transparent:true,opacity:.56,depthWrite:false}));
+  core.rotation.x=-Math.PI/2;
+  core.position.copy(pos).y+=.045;
+  scene.add(mesh,core);
+  const s={pos:mesh.position.clone(),r,until:G.now+dur,mesh,core,born:G.now,color};
   G.smokes.push(s);
-  const d = G.player ? pos.distanceTo(G.player.pos) : 0;
-  sfx.smokePop(d);
+  sfx.smokePop(G.player?pos.distanceTo(G.player.pos):0);
   return s;
 }
 
-// ---- zones (molly / slow / orbital) ----
-const zoneColors = { molly:0xff7a30, slow:0x7fd0ff, orbital:0xffd040, toxic:0x59d97f };
-export function spawnZone(type, pos, r, dur, dps, owner){
-  const mat = new THREE.MeshBasicMaterial({color:zoneColors[type]||0xffffff, transparent:true, opacity:.35, side:THREE.DoubleSide, depthWrite:false});
-  const disc = new THREE.Mesh(new THREE.CircleGeometry(r,28), mat);
-  disc.rotation.x = -Math.PI/2;
-  disc.position.copy(pos).y += .06;
-  scene.add(disc);
-  let beam = null;
+const zoneColors={molly:0xff5021,slow:0x61c9ff,orbital:0xffc036,toxic:0x59d955};
+export function spawnZone(type,pos,r,dur,dps,owner){
+  const color=zoneColors[type]||0xff7944;
+  const mesh=new THREE.Mesh(new THREE.CircleGeometry(r,64),field(color,type));
+  mesh.rotation.x=-Math.PI/2;
+  mesh.position.copy(pos).y+=.055;
+  const sparks=shards(color,r,type==='orbital'?'lift':'drift');
+  sparks.rotation.x=Math.PI/2;
+  mesh.add(sparks);
+  scene.add(mesh);
+  let beam=null;
   if(type==='orbital'){
-    beam = new THREE.Mesh(new THREE.CylinderGeometry(r*.85,r*.85,34,20,1,true),
-      new THREE.MeshBasicMaterial({color:0xffe680, transparent:true, opacity:.4, side:THREE.DoubleSide, depthWrite:false}));
-    beam.position.copy(pos).y += 17;
+    beam=new THREE.Mesh(new THREE.CylinderGeometry(r*.92,r,34,48,1,true),column(color));
+    beam.position.copy(pos).y+=17;
     scene.add(beam);
   }
-  const z = {type, pos:pos.clone(), r, until:G.now+dur, dps, owner, mesh:disc, beam, tick:0};
+  const z={type,pos:pos.clone(),r,until:G.now+dur,born:G.now,dps,owner,mesh,beam,sparks,tick:0};
   G.zones.push(z);
   return z;
 }
 
-export function targetRing(pos, r, dur, color=0xff4655, owner=null){
-  // 敌方的技能落点指示环不给玩家看（避免地上出现莫名其妙的红圈）
-  if(owner && G.player && owner.team !== G.player.team) return null;
-  const ring = new THREE.Mesh(new THREE.RingGeometry(r*.9,r,32),
-    new THREE.MeshBasicMaterial({color, transparent:true, opacity:.8, side:THREE.DoubleSide, depthWrite:false}));
-  ring.rotation.x = -Math.PI/2;
-  ring.position.copy(pos).y += .08;
+export function targetRing(pos,r,dur,color=0xff4655,owner=null){
+  if(owner && G.player && owner.team!==G.player.team)return null;
+  const ring=new THREE.Mesh(new THREE.CircleGeometry(r,64),field(color,'target'));
+  ring.rotation.x=-Math.PI/2;
+  ring.position.copy(pos).y+=.08;
   scene.add(ring);
-  G.transientFX.push({mesh:ring,until:G.now+dur/1000,type:'target-ring'});
+  G.transientFX.push({mesh:ring,born:G.now,until:G.now+dur/1000,type:'target-ring'});
   return ring;
 }
 
@@ -157,14 +184,14 @@ const projColors = { smoke:0xbfc9d8, flash:0xffe9a0, molly:0xff7a30, slow:0x7fd0
   recon:0x39d0c9, nade:0xff9a3d, bignade:0xff7a30, frag:0x9fb4ff, acid:0x59d97f, suppress:0xb478ff, rocket:0xffd070, clusterlet:0xffb060 };
 const TRAIL_N = 16;
 export function attachProjectileVisual(p){
-  const col = projColors[p.type] ?? 0xffffff;
+  const col = projColors[p.type] ?? (p.owner?.team==='enemy'?0xff6979:0x46ffe2);
   const big = p.type==='rocket';
-  const core = new THREE.Mesh(new THREE.SphereGeometry(big?.17:.11, 10, 8),
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(big?.17:.11,1),
     new THREE.MeshStandardMaterial({color:col, emissive:col, emissiveIntensity:1.1, roughness:.3}));
-  const halo = new THREE.Mesh(new THREE.SphereGeometry(big?.3:.2, 8, 6),
-    new THREE.MeshBasicMaterial({color:col, transparent:true, opacity:.22, blending:THREE.AdditiveBlending, depthWrite:false}));
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(big?.26:.165,.018,5,18),
+    new THREE.MeshBasicMaterial({color:col, transparent:true, opacity:.86, blending:THREE.AdditiveBlending, depthWrite:false}));
   const g = new THREE.Group();
-  g.add(core, halo);
+  const cross=halo.clone();cross.rotation.y=Math.PI/2;g.add(core,halo,cross);
   g.position.copy(p.pos);
   scene.add(g);
   const trailGeo = new THREE.BufferGeometry();
@@ -177,6 +204,7 @@ export function attachProjectileVisual(p){
 }
 export function updateProjectileVisual(p, dt){
   if(!p.mesh) return;
+  p.mesh.visible=p.trail.visible=G.controlMode?.unit!==p;
   p.mesh.position.copy(p.pos);
   p.mesh.rotation.y += dt*7; p.mesh.rotation.x += dt*5;
   p.trailPts.push(p.pos.clone());
@@ -291,9 +319,8 @@ export function spawnDevice(type, pos, ent, opts={}){
 }
 
 export function suppressFX(p){
-  const f = getFlash(0xb478ff, .5);
-  f.mesh.position.copy(p).y += 1;
-  f.life = f.max = .5; f.grow = 12;
+  targetRing(p,5.5,560,0xb478ff);
+  ripple(p,5.5,0xb478ff,.53,'burst');
 }
 
 // ---- sage wall ----
@@ -304,10 +331,17 @@ export function spawnWall(pos, yaw, dur){
   const segments=[];
   for(let i=-2;i<=2;i++){
     const x=pos.x+i*w*c, z=pos.z-i*w*s;
+    // 墙段不能在角色脚下生成，避免挤入箱体与楼梯夹缝。
+    if(G.ents.some(e=>e.alive && e.pos.y<pos.y+h && e.pos.y+1.75>pos.y &&
+      Math.abs(x-e.pos.x)<ex+.39 && Math.abs(z-e.pos.z)<ez+.39))continue;
     const mesh=new THREE.Mesh(new THREE.BoxGeometry(w-.012,h,t),
       new THREE.MeshStandardMaterial({color:0x9fe8dc,roughness:.4,transparent:true,opacity:.92}));
     mesh.position.set(x,pos.y+h/2,z);
     mesh.rotation.y=yaw;
+    const seam=new THREE.Mesh(new THREE.OctahedronGeometry(.28),
+      new THREE.MeshBasicMaterial({color:0xc9fff5,transparent:true,opacity:.74}));
+    seam.scale.set(.77,2.55,1.04);
+    mesh.add(seam);
     mesh.castShadow=true;
     scene.add(mesh);
     const box={min:V3(x-ex,pos.y,z-ez),max:V3(x+ex,pos.y+h,z+ez),until:G.now+dur,mesh,hp:180};
@@ -320,12 +354,11 @@ export function spawnWall(pos, yaw, dur){
 }
 
 export function explosionFX(pos){
-  const f = getFlash(0xffc860, 1);
-  f.mesh.position.copy(pos).y += 1;
-  f.life = f.max = .9; f.grow = 26;
-  const f2 = getFlash(0xff5030, 1);
-  f2.mesh.position.copy(pos).y += 1;
-  f2.life = f2.max = .6; f2.grow = 16;
+  const f=getFlash(0xffaa4b,.68);
+  f.mesh.position.copy(pos).y+=.4;
+  f.life=f.max=.36;f.grow=7;
+  ripple(f.mesh.position,7,0xffac56,.73,'burst');
+  targetRing(pos,7,420,0xff8545);
 }
 
 // ---- 出生天幕屏障 ----
@@ -372,7 +405,11 @@ export function updateFX(dt){
   }
   for(let i=G.transientFX.length-1;i>=0;i--){
     const fx=G.transientFX[i];
-    if(G.now<fx.until)continue;
+    if(G.now<fx.until && (!fx.follow||fx.follow.alive)){
+      if(fx.follow)fx.mesh.position.copy(fx.follow.pos);
+      if(fx.born!=null)animate(fx.mesh,G.now-fx.born,fx.until-fx.born);
+      continue;
+    }
     if(fx.mesh)removeMesh(fx.mesh);
     G.transientFX.splice(i,1);
   }
@@ -380,24 +417,15 @@ export function updateFX(dt){
   for(let i=G.smokes.length-1;i>=0;i--){
     const s = G.smokes[i];
     const age = G.now - s.born;
-    const scl = Math.min(1, age/.45);
-    if(s.mesh) s.mesh.scale.setScalar(scl);
-    if(s.core) s.core.scale.setScalar(scl*.92);
-    if(s.mesh) s.mesh.rotation.y += dt*.15; s.mesh.rotation.z += dt*.08;
-    if(s.core) s.core.rotation.y -= dt*.12;
-    const rem = s.until - G.now;
-    if(rem < 1.0){
-      const op = Math.max(0, rem/1.0);
-      s.mesh.material.opacity = .985 * op;
-      if(s.core) s.core.material.opacity = .18 * op;
-    }
+    const rem=s.until-G.now;
+    animate(s.mesh,age,s.until-s.born);
+    s.core.material.opacity=.52*Math.min(1,Math.max(0,rem*2));
     if(rem <= 0){ if(s.mesh) removeMesh(s.mesh); if(s.core) removeMesh(s.core); G.smokes.splice(i,1); }
   }
   // zones
   for(let i=G.zones.length-1;i>=0;i--){
     const z = G.zones[i];
-    z.mesh.material.opacity = .28 + Math.sin(G.now*8)*.1;
-    if(z.beam) z.beam.material.opacity = .3 + Math.sin(G.now*20)*.15;
+    for(const mesh of [z.mesh,z.sparks,z.beam])if(mesh)animate(mesh,G.now-z.born,z.until-z.born);
     if(G.now >= z.until){
       removeMesh(z.mesh); if(z.beam) removeMesh(z.beam);
       G.zones.splice(i,1);

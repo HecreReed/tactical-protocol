@@ -1,3 +1,4 @@
+import {viewEquipment} from './models.js';
 import * as THREE from 'three';
 import { G, sens } from './state.js';
 import { V3, clamp, dirFromYawPitch, gauss, deg, lerp } from './utils.js';
@@ -25,6 +26,7 @@ let cursor = null;
 export function releaseInput(keepLook=false){
   cursor = null;
   G.keys = {};
+  G.hooks.radio?.(false);
   if(!keepLook) G.freeLook = false;
   G.pickupPressed = false;
   G.mouse.lmb = G.mouse.rmb = false;
@@ -101,6 +103,14 @@ export function initPlayerInput(){
     }
     const p = G.player;
     if(!p || (!p.alive && p.agent!=='clove') || p.channel==='downed') return;
+    if(p.alive && !G.controlMode && !G.smokeMode && ['live','buy'].includes(G.match.phase)){
+      if(e.code==='KeyZ'){G.hooks.radio?.(!G.radioOpen);return;}
+      if(G.radioOpen && /^(Digit|Numpad)[0-9]$/.test(e.code)){
+        e.preventDefault();
+        if(G.hooks.order?.(+e.code.at(-1)))G.hooks.radio(false);
+        return;
+      }
+    }
     G.keys[e.code] = true;
     if(G.controlMode) return;
     if(e.code==='KeyF') G.pickupPressed = true;
@@ -120,8 +130,8 @@ export function initPlayerInput(){
     }
     switch(e.code){
       case 'KeyG': G.hooks.drop?.(e.shiftKey); break;
-      case 'Digit4': case 'Digit5': case 'Digit6': G.hooks.order?.(+e.code.at(-1)-4); break;
-      case 'KeyT': G.hooks.order?.(-1); break;
+      case 'Digit4': case 'Digit5': case 'Digit6': case 'Digit7': G.hooks.order?.(+e.code.at(-1)-3); break;
+      case 'KeyT': G.hooks.order?.(5); break;
       case 'KeyR': startReload(p); break;
       case 'Digit1': switchSlot(p,'primary'); break;
       case 'Digit2': switchSlot(p,'secondary'); break;
@@ -279,128 +289,8 @@ export function buildViewModel(){
     emissive: sk.glow, emissiveIntensity: sk.glow ? .55 : 0,
   });
   skinMats = { body: dark, accent };
-  if(G.castMode && G.castMode.ent === p){
-    // 手持技能（装备式施法）：发光法球 + 握持手
-    const col = AGENTS[p.agent]?.color ?? 0x39d0c9;
-    const orb = new THREE.Mesh(new THREE.SphereGeometry(.055,12,10),
-      new THREE.MeshStandardMaterial({color:col, emissive:col, emissiveIntensity:.7, roughness:.35}));
-    orb.position.set(0,-.01,-.18);
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(.055,.05,.11), dark);
-    hand.position.set(0,-.075,-.1);
-    hand.rotation.x = .35;
-    g.add(orb, hand);
-  } else if(p.rocketUlt > 0){
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(.055,.06,.62,10), dark);
-    tube.rotation.x = Math.PI/2; tube.position.z = -.3;
-    const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(.07,.075,.1,10), accent);
-    muzzle.rotation.x = Math.PI/2; muzzle.position.z = -.62;
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(.035,.1,.045), dark);
-    grip.position.set(0,-.09,-.12); grip.rotation.x = .3;
-    g.add(tube, muzzle, grip);
-  } else if(w.def.cat==='melee' || p.knifeUlt>0){
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(.015,.05,.26), accent);
-    blade.position.z = -.16;
-    const handle = new THREE.Mesh(new THREE.BoxGeometry(.03,.04,.1), dark);
-    g.add(blade, handle);
-  } else {
-    // ---- 精细化枪模：按类别组装（机匣/枪管/护木/准星/弹匣/枪托/消音器等） ----
-    const lenMap = {pistol:.28, smg:.42, rifle:.55, sniper:.68, heavy:.55, shotgun:.5};
-    const L = ({bandit:.31,shorty:.34,warden:.61,outlaw:.63})[w.id] || lenMap[w.def.cat] || .4;
-    const grey = new THREE.MeshStandardMaterial({color:0x39424c, roughness:.5, metalness:.35});
-    // 机匣
-    const body = new THREE.Mesh(new THREE.BoxGeometry(.045,.075,L*.55), dark);
-    body.position.z = -L*.32;
-    g.add(body);
-    // 护木（前段稍窄）
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(.04,.06,L*.4), grey);
-    guard.position.set(0,-.005,-L*.75);
-    g.add(guard);
-    // 枪管 + 枪口
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(.012,.013,L*.35,8), dark);
-    barrel.rotation.x = Math.PI/2; barrel.position.set(0,.012,-L-.05);
-    const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(.018,.018,.06,8), accent);
-    muzzle.rotation.x = Math.PI/2; muzzle.position.set(0,.012,barrel.position.z-L*.175);
-    g.add(barrel, muzzle);
-    if(w.def.twin){
-      const other=barrel.clone(),cap=muzzle.clone();
-      other.position.x=cap.position.x=.018;
-      barrel.position.x=muzzle.position.x=-.018;
-      g.add(other,cap);
-    }
-    if(w.id==='warden' || w.id==='bandit'){
-      const count=w.id==='warden'?6:3;
-      for(let i=0;i<count;i++){
-        const vent=new THREE.Mesh(new THREE.BoxGeometry(.049,.009,.013),accent);
-        vent.position.set(0,.025,-L*.58-i*.023);
-        g.add(vent);
-      }
-    }
-    // 准星（前柱 + 后照门）
-    const fSight = new THREE.Mesh(new THREE.BoxGeometry(.006,.03,.01), dark);
-    fSight.position.set(0,.055,-L-.02);
-    const rSight = new THREE.Mesh(new THREE.BoxGeometry(.03,.022,.012), dark);
-    rSight.position.set(0,.052,-L*.12);
-    g.add(fSight, rSight);
-    // 握把 + 扳机护圈
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(.034,.1,.045), dark);
-    grip.position.set(0,-.075,-.06); grip.rotation.x = .32;
-    const tGuard = new THREE.Mesh(new THREE.BoxGeometry(.008,.012,.07), grey);
-    tGuard.position.set(0,-.045,-.12);
-    g.add(grip, tGuard);
-    // 侧面能量条（皮肤发光装饰）
-    const railGlow = new THREE.Mesh(new THREE.BoxGeometry(.004,.014,L*.42), accent);
-    railGlow.position.set(.026,.012,-L*.4);
-    g.add(railGlow);
-    if(w.def.cat!=='pistol'){
-      // 弹匣（微弯两段）
-      const mag1 = new THREE.Mesh(new THREE.BoxGeometry(.032,.07,.05), grey);
-      mag1.position.set(0,-.075,-L*.5); mag1.rotation.x = -.12;
-      const mag2 = new THREE.Mesh(new THREE.BoxGeometry(.03,.05,.046), dark);
-      mag2.position.set(0,-.125,-L*.48); mag2.rotation.x = -.3;
-      g.add(mag1, mag2);
-      // 枪托
-      const stock = new THREE.Mesh(new THREE.BoxGeometry(.036,.06,.14), grey);
-      stock.position.set(0,-.012,.1);
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(.04,.08,.02), dark);
-      pad.position.set(0,-.015,.18);
-      g.add(stock, pad);
-    } else {
-      // 手枪：套筒 + 击锤
-      const slide = new THREE.Mesh(new THREE.BoxGeometry(.042,.03,L*.7), grey);
-      slide.position.set(0,.038,-L*.35);
-      const hammer = new THREE.Mesh(new THREE.BoxGeometry(.014,.02,.02), dark);
-      hammer.position.set(0,.04,.02);
-      g.add(slide, hammer);
-    }
-    if(w.def.cat==='smg'){
-      const fGrip = new THREE.Mesh(new THREE.BoxGeometry(.026,.07,.03), dark);
-      fGrip.position.set(0,-.055,-L*.8);
-      g.add(fGrip);
-    }
-    if(w.def.cat==='shotgun'){
-      const pump = new THREE.Mesh(new THREE.BoxGeometry(.05,.05,.12), accent);
-      pump.position.set(0,-.03,-L*.7);
-      g.add(pump);
-    }
-    if(w.def.cat==='heavy'){
-      const drum = new THREE.Mesh(new THREE.CylinderGeometry(.05,.05,.045,12), grey);
-      drum.rotation.z = Math.PI/2; drum.position.set(0,-.06,-L*.42);
-      const handle = new THREE.Mesh(new THREE.BoxGeometry(.012,.03,.16), dark);
-      handle.position.set(0,.075,-L*.3);
-      g.add(drum, handle);
-    }
-    if(w.def.ads?.scope){
-      // 狙击镜：镜筒 + 发光物镜 + 支架
-      const tube = new THREE.Mesh(new THREE.CylinderGeometry(.022,.022,.16,10), dark);
-      tube.rotation.x = Math.PI/2; tube.position.set(0,.078,-L*.42);
-      const lens = new THREE.Mesh(new THREE.CircleGeometry(.019,12),
-        new THREE.MeshStandardMaterial({color:0x223a4a, emissive:0x39d0c9, emissiveIntensity:.6}));
-      lens.position.set(0,.078,-L*.42-.081);
-      const mount = new THREE.Mesh(new THREE.BoxGeometry(.012,.03,.04), grey);
-      mount.position.set(0,.055,-L*.42);
-      g.add(tube, lens, mount);
-    }
-  }
+  const mode=G.castMode?.ent===p?'cast':p.rocketUlt>0?'launcher':w.def.cat==='melee'||p.knifeUlt>0?'blade':'gun';
+  viewEquipment(g,w,dark,accent,mode,AGENTS[p.agent].color);
   vmGun = g;
   vmGroup.add(g);
 }
@@ -416,13 +306,16 @@ export function updatePlayer(dt){
     p.yaw += speed * axis('ArrowLeft','ArrowRight');
     p.pitch = clamp(p.pitch + speed * axis('ArrowUp','ArrowDown'), -1.55, 1.55);
   }
-  if(steerControlledUnit(p,dt)) return;
+  if(steerControlledUnit(p,dt)){
+    if(vmGroup)vmGroup.visible=false;
+    hideCastRing();return;
+  }
   G.spectatingEnt = null;
   if(p.slot==='primary' && G.now<p.abilityState.primaryDisabledUntil) switchSlot(p,'secondary');
   const phase = G.match?.phase;
   const canMove = phase==='buy' || phase==='live' || phase==='planted' || phase==='end';
 
-  p.crouch = !!(G.keys.ControlLeft || G.keys.ControlRight || G.keys.KeyZ || G.now<p.abilityState.gravnetUntil);
+  p.crouch = !!(G.keys.ControlLeft || G.keys.ControlRight || G.now<p.abilityState.gravnetUntil);
   p.walking = !!(G.keys.ShiftLeft || G.keys.ShiftRight);
   {
     const wd = curWeapon(p).def;
@@ -708,6 +601,7 @@ function updateCamera(p, dt){
     vmGroup.position.lerp(V3(tx,ty,tz), Math.min(1, dt*18));
     if(vmGun){
       vmGun.rotation.x = vm.rot[0]*(p.ads?0:1) + P.vmKick*1.4;
+      if(vmGun.userData.orbit)vmGun.userData.orbit.rotation.y=G.now*2.5;
       vmGun.rotation.z = vm.rot[2]*(p.ads?0:1);
       const rl = w.reloadEnd > G.now;
       vmGun.position.y = rl ? -0.12 - Math.sin((w.reloadEnd-G.now)*6)*.03 : 0;

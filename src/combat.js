@@ -202,7 +202,7 @@ export function losBlocked(a, b){
   const len = dir.length(); if(len < 1e-4) return false;
   dir.divideScalar(len);
   if(rayWalls(a, dir, len) < len - .01) return true;
-  for(const s of G.smokes) if(segHitsSphere(a, b, s.pos, s.r*.92)) return true;
+  for(const s of G.smokes) if(segHitsSphere(a, b, s.pos, s.r)) return true;
   return false;
 }
 
@@ -406,65 +406,12 @@ export function meleeAttack(ent, heavy){
 
 // ---------- bot body ----------
 import { AGENTS } from './config.js';
-const teamColors = { ally:{head:0x3fb3ad, trim:0x2f8f8a}, enemy:{head:0xd04555, trim:0xb03040} };
-export function buildBody(ent){
-  const g = new THREE.Group();
-  const tc = teamColors[ent.team];
-  const agentColor = AGENTS[ent.agent]?.color ?? 0x8fd3ff;
-  const torsoMat = new THREE.MeshStandardMaterial({color:agentColor, roughness:.7, emissive:agentColor, emissiveIntensity:.12});
-  const darkMat = new THREE.MeshStandardMaterial({color:0x2a333c, roughness:.9});
-  const greyMat = new THREE.MeshStandardMaterial({color:0x3c4650, roughness:.75});
-  const hmat = new THREE.MeshStandardMaterial({color:tc.head, roughness:.6});
-  const trimMat = new THREE.MeshStandardMaterial({color:tc.trim, roughness:.55, emissive:tc.trim, emissiveIntensity:.3});
+import {operator,poseOperator,equipOperator} from './models.js';
 
-  // 双腿（髋部铰点，可摆动）
-  const legGeo = new THREE.BoxGeometry(.17,.78,.22); legGeo.translate(0,-.39,0);
-  const legL = new THREE.Mesh(legGeo, darkMat); legL.position.set(-.13,.82,0);
-  const legR = new THREE.Mesh(legGeo, darkMat); legR.position.set(.13,.82,0);
-  // 靴子
-  const bootGeo = new THREE.BoxGeometry(.19,.12,.3); bootGeo.translate(0,-.72,-.03);
-  const bootL = new THREE.Mesh(bootGeo, greyMat); legL.add(bootL);
-  const bootR = new THREE.Mesh(bootGeo, greyMat); legR.add(bootR);
-  // 髋部
-  const hips = new THREE.Mesh(new THREE.BoxGeometry(.46,.18,.3), greyMat);
-  hips.position.y = .9;
-  // 躯干组（含胸甲/背包/肩甲/手臂/头）——蹲下时整体下沉
-  const upper = new THREE.Group(); upper.position.y = 0;
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(.54,.56,.32), torsoMat);
-  torso.position.y = 1.24;
-  const chest = new THREE.Mesh(new THREE.BoxGeometry(.42,.3,.08), trimMat);
-  chest.position.set(0,1.3,-.19);
-  const pack = new THREE.Mesh(new THREE.BoxGeometry(.36,.4,.15), greyMat);
-  pack.position.set(0,1.22,.23);
-  const shoulderL = new THREE.Mesh(new THREE.BoxGeometry(.16,.12,.3), trimMat);
-  shoulderL.position.set(-.35,1.48,0);
-  const shoulderR = shoulderL.clone(); shoulderR.position.x = .35;
-  const belt = new THREE.Mesh(new THREE.BoxGeometry(.56,.08,.34), trimMat);
-  belt.position.y = 1.0;
-  // 双臂（肩部铰点）：右臂托枪前伸，左臂扶护木
-  const armGeo = new THREE.BoxGeometry(.12,.56,.14); armGeo.translate(0,-.28,0);
-  const armL = new THREE.Mesh(armGeo, torsoMat); armL.position.set(-.33,1.45,0); armL.rotation.x = -.9; armL.rotation.z = .35;
-  const armR = new THREE.Mesh(armGeo, torsoMat); armR.position.set(.33,1.45,0); armR.rotation.x = -1.05; armR.rotation.z = -.15;
-  // 头 + 头盔 + 发光面甲
-  const head = new THREE.Mesh(new THREE.SphereGeometry(.17,10,8), hmat);
-  head.position.y = 1.66;
-  const helmet = new THREE.Mesh(new THREE.SphereGeometry(.19,10,6,0,Math.PI*2,0,Math.PI*.55), greyMat);
-  helmet.position.y = 1.68;
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(.24,.07,.05),
-    new THREE.MeshStandardMaterial({color:0x0c141c, emissive:tc.trim, emissiveIntensity:.8}));
-  visor.position.set(0,1.67,-.16);
-  // 手中武器（机匣+弹匣+枪管）
-  const gunGrp = new THREE.Group();
-  const gBody = new THREE.Mesh(new THREE.BoxGeometry(.07,.09,.5), new THREE.MeshStandardMaterial({color:0x232b33, roughness:.5, metalness:.3}));
-  const gMag = new THREE.Mesh(new THREE.BoxGeometry(.05,.12,.06), greyMat); gMag.position.set(0,-.09,-.05);
-  const gBarrel = new THREE.Mesh(new THREE.CylinderGeometry(.016,.016,.2,6), darkMat);
-  gBarrel.rotation.x = Math.PI/2; gBarrel.position.set(0,.015,-.33);
-  gunGrp.add(gBody, gMag, gBarrel);
-  gunGrp.position.set(.2,1.32,-.36); gunGrp.rotation.x = .06;
-  upper.add(torso, chest, pack, shoulderL, shoulderR, belt, armL, armR, head, helmet, visor, gunGrp);
-  g.add(legL, legR, hips, upper);
-  g.traverse(m=>{ if(m.isMesh) m.castShadow = true; });
-  g.userData = { legL, legR, armL, armR, upper };
+export function buildBody(ent){
+  const profile=AGENTS[ent.agent], agentColor=profile.color;
+  const g=operator(profile,ent.team);
+  equipOperator(g.userData,curWeapon(ent),profile,ent.team);
   // name tag for allies
   if(ent.team==='ally'){
     const c = document.createElement('canvas'); c.width=256; c.height=64;
@@ -488,26 +435,18 @@ export function updateBodyPose(ent){
   ent.mesh.position.copy(ent.pos);
   ent.mesh.rotation.set(0, ent.yaw, 0);
   ent.mesh.visible = !ent.isPlayer && G.spectatingEnt !== ent;
-  // 走路摆腿摆臂 + 蹲姿下沉
-  const ud = ent.mesh.userData;
-  if(ud && ud.legL){
-    const sp = Math.hypot(ent.vel.x, ent.vel.z);
-    const amp = Math.min(.55, sp*.1);
-    const swing = Math.sin(G.now*9.5 + ent.id*2) * amp;
-    ud.legL.rotation.x = swing;
-    ud.legR.rotation.x = -swing;
-    ud.armL.rotation.x = -.9 - swing*.5;
-    ud.armR.rotation.x = -1.05 + swing*.35;
-    ud.upper.position.y = ent.crouch ? -.3 : 0;
-    ud.legL.scale.y = ent.crouch ? .72 : 1;
-    ud.legR.scale.y = ent.crouch ? .72 : 1;
-  }
+  const rig=ent.mesh.userData;
+  equipOperator(rig,curWeapon(ent),AGENTS[ent.agent],ent.team);
+  poseOperator(rig,ent,G.now,G.dt);
+  if(ent.tag)ent.tag.position.y=2.1-rig.pose*.36;
 }
 
 export function resetBody(ent){
   if(!ent.mesh) return;
   ent.mesh.rotation.set(0, ent.yaw, 0);
   ent.mesh.position.copy(ent.pos);
+  ent.mesh.userData.pose=0;
+  updateBodyPose(ent);
   if(ent.tag) ent.tag.visible = true;
   ent.mesh.visible = !ent.isPlayer;
 }

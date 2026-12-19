@@ -1,3 +1,4 @@
+import { orders } from './radio.js';
 import { G, saveSettings } from './state.js';
 import { WEAPONS, AGENTS, SKINS, DIFFICULTIES, L_ARMOR_COST, H_ARMOR_COST } from './config.js';
 import { MAPS, groundAt, inAnyOpen, snapToNav, WORLD } from './map.js';
@@ -87,6 +88,7 @@ export function initHUD(){
       if(smokeMapKey(e.code)) e.preventDefault();
       return;
     }
+    if(e.code==='Escape' && G.radioOpen){e.preventDefault();G.hooks.radio(false);return;}
     if(e.code==='Escape' && G.buyOpen) setBuyOpen(false,true);
     else if(e.code==='Escape' && !G.locked) G.hooks.pause();
     if(G.match.phase!=='buy') return;
@@ -96,6 +98,20 @@ export function initHUD(){
       ready();
     }
   });
+  G.hooks.radio=open=>{
+    G.radioOpen=open;
+    $('radio').classList.toggle('hidden',!open);
+    if(!open)return;
+    $('commandList').replaceChildren();
+    const labels=orders();
+    for(const i of [1,2,3,4,5,6,7,8,9,0]){
+      if(!labels[i])continue;
+      const item=document.createElement('div'),key=document.createElement('kbd');
+      key.textContent=i;
+      item.append(key,labels[i]);
+      $('commandList').append(item);
+    }
+  };
   buildSettings();
   prerenderMinimap();
 }
@@ -207,7 +223,7 @@ function smokeMapClick(e){
   if(slot.def.cd && !ent.abCd.e)ent.abCd.e=G.now+slot.def.cd;
   const pt = groundAt(wx,wz,3.25);
   targetRing(pt, 4.5, 1200);
-  scheduleAbilityEvent(G.abilityEvents,G.now+1.1,()=>spawnSmoke(pt,4.5,19),'smoke');
+  scheduleAbilityEvent(G.abilityEvents,G.now+1.1,()=>spawnSmoke(pt,4.5,19,AGENTS[ent.agent].color),'smoke');
   sfx.ability();
   drawSmokeMap();
   if(slot.n <= 0) closeSmokeMap();
@@ -296,6 +312,16 @@ function closeSettings(){
   els.settingsMenu.classList.add('hidden');
 }
 
+function weaponProfile(w){
+  const pistol=w.cat==='pistol',sniper=w.cat==='sniper',heavy=w.cat==='heavy';
+  const receiver=pistol?'M27 8h37v3h3v7H41l-4 12H26l5-13h-5Z':
+    'M6 9h19l5-2h36v9H53l-2 4H30l-5-3-19 5ZM31 18h9l-4 11h-8Z';
+  const barrel=pistol?'M62 10h11v6H62Z':sniper?'M62 10h36v4H62ZM32 0h26v5H32ZM41 5h8v4h-8Z':
+    'M61 10h'+(w.cat==='smg'?17:32)+'v5H61Z';
+  const mag=pistol?'':heavy?'M44 18h15v11H44Z':'M46 16h8l4 12h-8Z';
+  return '<svg class="profile" aria-hidden="true" viewBox="0 0 100 32"><path fill="currentColor" d="'+receiver+barrel+mag+'"/></svg>';
+}
+
 function drawMapPreview(map){
   const canvas = $('mapPreview'), ctx = canvas.getContext('2d');
   const k = canvas.width/WORLD;
@@ -328,6 +354,9 @@ function drawMapPreview(map){
       ctx.beginPath(); ctx.arc(x,z,1.6,0,Math.PI*2); ctx.fill();
     }
   }
+  $('agentSelect').style.setProperty('--photo','url("./assets/maps/'+map.id+'.jpg")');
+  $('siteList').innerHTML='包点 '+Object.keys(map.sites).map(key=>'<i>'+key+'</i>').join('');
+  $('photoIndex').textContent='MAP   '+String(MAPS.indexOf(map)+1).padStart(2,'0')+' / '+String(MAPS.length).padStart(2,'0');
   $('mapName').textContent = map.name;
   $('mapDesc').textContent = map.desc;
 }
@@ -359,7 +388,9 @@ export function showAgentSelect(cb){
     els.killfeed.replaceChildren();
     visCache.t=-1;visCache.list=[];_mmLast=-1;tbCache=abCache=crCache='';
     bannerUntil=messageUntil=hmT=vigT=0;
-    els.flashOverlay.style.opacity=0;
+    els.flashOverlay.style.opacity=els.smokeFog.style.opacity=0;
+    $('observerName').classList.add('hidden');
+    $('observerName').textContent='';
     if(mode==='restart')els.hud.classList.remove('hidden');
     else{
       els.agentSelect.classList.remove('hidden');
@@ -367,14 +398,20 @@ export function showAgentSelect(cb){
       toStep(mode==='agent'?2:1);
     }
   };
+  $('planBtn').onclick=()=>{
+    const expanded=$('planBtn').getAttribute('aria-expanded')!=='true';
+    $('planBtn').setAttribute('aria-expanded',expanded);
+    $('planBtn').querySelector('span').textContent=expanded?'返回实景':'放大战术图';
+  };
   drawMapPreview(MAPS[0]);
   els.mapCards.innerHTML = '';
   MAPS.forEach((m,i)=>{
     const card = document.createElement('button');
     card.className = 'mapCard' + (i===0?' sel':'');
     card.title = m.desc;
+    card.style.setProperty('--tile','url("./assets/maps/'+m.id+'.jpg")');
     card.setAttribute('aria-pressed', i===0);
-    card.innerHTML = `<span>${String(i+1).padStart(2,'0')}</span><h3>${m.name}</h3>`;
+    card.innerHTML = `<span>${Object.keys(m.sites).length+' 点'}</span><h3>${m.name}</h3>`;
     card.onclick = ()=>{
       mapSel = m.id;
       drawMapPreview(m);
@@ -433,6 +470,8 @@ export function showAgentSelect(cb){
       el.querySelector('b').textContent=def.hint;
     });
     card.onclick = ()=>{
+      if(G.match)return;
+      card.blur();
       els.agentSelect.classList.add('hidden');
       els.hud.classList.remove('hidden');
       cb(mapSel, key, false);
@@ -484,7 +523,7 @@ function buildBuyMenu(){
       const owned = p.weapons[slot]?.id===w.id;
       const sellable = owned && p.weapons[slot].boughtRound===m.round && w.cost>0;
       const cls = owned ? (sellable?'owned sellable':'owned') : (p.money+weaponRefund(w.id)<w.cost?'noafford':'');
-      html += `<div class="bitem ${cls}" data-w="${w.id}"><div class="nm">${w.name}</div><div class="pr">¥ ${w.cost}</div></div>`;
+      html += `<div class="bitem ${cls}" data-w="${w.id}">${weaponProfile(w)}<div class="nm">${w.name}</div><div class="pr">¥ ${w.cost}</div></div>`;
     }
     html += `</div></div>`;
   }
@@ -748,18 +787,25 @@ export function updateHUD(){
   const m = G.match, p = G.player;
   if(!m) return;
 
+  const radio=p?.alive && !G.menuOpen && !G.buyOpen && !G.smokeMode && !G.controlMode && ['buy','live'].includes(m.phase);
+  if(!radio && G.radioOpen)G.hooks.radio(false);
+  $('radioHint').classList.toggle('hidden',!radio || G.radioOpen);
+  const cmd=m.directive;
+  const orderText=cmd?cmd.label+(Number.isFinite(cmd.expires)?' · '+Math.ceil(cmd.expires-G.now)+'s':
+    cmd.site&&cmd.key>6?' · '+cmd.site:''):'小队指令';
+  if($('radioLabel').textContent!==orderText)$('radioLabel').textContent=orderText;
   updateOverlays(p);
   // 站在烟雾里：全屏烟雾遮罩（修复烟内能看到外面的 bug）
   if(els.smokeFog){
     let inSmoke = false;
-    if(p && p.alive){
-      const ex = p.pos.x, ey = p.pos.y + (p.crouch?1.15:1.55), ez = p.pos.z;
+    if(G.camera){
+      const {x:ex,y:ey,z:ez}=G.camera.position;
       for(const s of G.smokes){
         const dx = ex-s.pos.x, dy = ey-s.pos.y, dz = ez-s.pos.z;
-        if(dx*dx+dy*dy+dz*dz < (s.r*.92)*(s.r*.92)){ inSmoke = true; break; }
+        if(dx*dx+dy*dy+dz*dz < s.r*s.r){ inSmoke = true; break; }
       }
     }
-    els.smokeFog.style.opacity = inSmoke ? .97 : 0;
+    els.smokeFog.style.opacity = inSmoke ? 1 : 0;
   }
 
   // 战斗报告：购买阶段显示上回合数据（无畏契约式）
@@ -789,13 +835,14 @@ export function updateHUD(){
   if(m.phase==='planted') objective = `${sp.site} 点 · SPIKE 已安放`;
   else if(m.phase==='buy' || m.phase==='live'){
     if(sp.state==='dropped') objective = 'SPIKE 已掉落';
-    else if(m.allySide==='atk' || G.observer){
+    else if(sp.carrier && (m.allySide==='atk' || G.observer)){
       objective = `${sp.carrier===p?'你':sp.carrier.name} 携带 SPIKE · ${m.plan.site} 点`;
     }
   }
   els.spikeTag.textContent = objective;
   els.spikeTag.classList.toggle('hidden', !objective);
   els.spikeTag.classList.toggle('carried', sp.state==='carried');
+  $('observerName').classList.toggle('hidden',!G.observer || !G.observerTarget);
   if(G.observer && G.observerTarget){
     $('observerName').textContent = `${G.observerTarget.name} · ${G.spectatingEnt?'第一':'第三'}人称`;
   }
@@ -814,7 +861,6 @@ export function updateHUD(){
 
   if(!p){
     // 观战模式：隐藏玩家专属 UI，保留雷达/队伍状态
-    $('observerName').classList.remove('hidden');
     els.hpBox?.classList.add('hidden');
     els.ammoBox?.classList.add('hidden');
     els.money?.classList.add('hidden');

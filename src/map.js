@@ -608,18 +608,18 @@ function heappush(h, id, f){
   h[i] = {id, f};
 }
 function heappop(h){
-  if(h.length===1) return h.pop();
-  const r=h[0]; const last=h.pop();
-  let i=0, n=h.length;
-  while(true){
-    let sm=i, l=i*2+1, r=l+1;
-    if(l<n && h[l].f<h[sm].f) sm=l;
-    if(r<n && h[r].f<h[sm].f) sm=r;
-    if(sm===i) break;
-    h[i]=h[sm]; i=sm;
+  if(h.length===1)return h.pop();
+  const root=h[0],last=h.pop();
+  let i=0;
+  while(i*2+1<h.length){
+    let child=i*2+1;
+    if(child+1<h.length && h[child+1].f<h[child].f)child++;
+    if(last.f<=h[child].f)break;
+    h[i]=h[child];
+    i=child;
   }
   h[i]=last;
-  return r;
+  return root;
 }
 // A* 复用缓冲（generation 标记）：消除每次寻路 70KB+ 分配导致的 GC 卡顿
 let _pfG = null, _pfFrom = null, _pfGen = null, _pfClosed = null, _pfGenId = 0, _pfN = 0;
@@ -634,7 +634,7 @@ function routeBias(seed, from, to){
 
 export function getLastPathStats(){ return {..._lastPathStats}; }
 
-export function findPath(fromPos, toPos, routeSeed=0){
+export function findPath(fromPos, toPos, routeSeed=0, team=null){
   const { wps, edges } = G.map;
   const a = nearestWp(fromPos), b = nearestWp(toPos);
   if(a===b){
@@ -653,7 +653,22 @@ export function findPath(fromPos, toPos, routeSeed=0){
   _pfGenId++;
   const gen = _pfGenId, g = _pfG, cameFrom = _pfFrom, seen = _pfGen, closed = _pfClosed;
   const c2d = (i,j)=>{ const dx=wps[i].x-wps[j].x, dz=wps[i].z-wps[j].z; return Math.hypot(dx,dz); };
-  const cost = (i,j)=> c2d(i,j) * (Math.abs(wps[i].y-wps[j].y)>.2?1.35:1) * (1+routeBias(routeSeed,i,j));
+  // 临时墙优先绕行。封路时保留代价较高的破墙路线。
+  const walls=G.dynColliders.filter(box=>box.hp>0 && Number.isFinite(box.hp));
+  const hazards=team?G.zones.filter(z=>z.dps>0 && z.until>G.now && z.owner?.team!==team):[];
+  const cost=(i,j)=>{
+    const w=wps[j];
+    let cost=c2d(i,j)*(Math.abs(wps[i].y-w.y)>.2?1.35:1)*(1+routeBias(routeSeed,i,j));
+    for(const z of hazards){
+      if((z.type==='orbital'||Math.abs(w.y-1.1-z.pos.y)<1.25) &&
+          (w.x-z.pos.x)**2+(w.z-z.pos.z)**2<(z.r+1.4)**2)cost+=18;
+    }
+    for(const {min,max} of walls){
+      if(w.y>=min.y && w.y<=max.y && w.x>=min.x-.44 && w.x<=max.x+.44 &&
+          w.z>=min.z-.44 && w.z<=max.z+.44)return cost+8;
+    }
+    return cost;
+  };
   seen[a] = gen; g[a] = 0; cameFrom[a] = -1;
   const open = [];
   heappush(open, a, c2d(a,b));

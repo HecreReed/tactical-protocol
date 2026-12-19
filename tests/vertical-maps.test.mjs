@@ -4,7 +4,7 @@ import { G } from '../src/state.js';
 import { V3 } from '../src/utils.js';
 import { MAPS, buildColliders, buildNav, findPath, navDistance, snapToNav } from '../src/map.js';
 
-const NEW_IDS=['yunque','chaomen','chilian','jingcheng','longji'];
+const NEW_IDS=['chongqing','meridian','orchid','iceberg','ballast','solstice'];
 
 function point3(raw){
   if(Array.isArray(raw))return V3(raw[0],raw[2]??0,raw[1]);
@@ -29,8 +29,9 @@ function tacticalPoints(md){
   return out;
 }
 
-test('catalog includes five named vertical maps',()=>{
-  assert.equal(MAPS.length,16);
+test('catalog includes Chongqing and five new maps',()=>{
+  assert.equal(MAPS.length,NEW_IDS.length);
+  assert.deepEqual(Object.keys(MAPS.find(m=>m.id==='meridian').sites),['A','B','C','D']);
   assert.deepEqual(NEW_IDS.filter(id=>!MAPS.some(map=>map.id===id)),[]);
 });
 

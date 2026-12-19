@@ -1,0 +1,281 @@
+import * as T from 'three';
+import { V3 } from './utils.js';
+
+const cube=new T.BoxGeometry();
+const shell=new T.SphereGeometry(.5,10,7);
+const tube=new T.CylinderGeometry(.5,.5,1,12);
+const bevel=new T.CylinderGeometry(.5,.5,1,8).rotateY(Math.PI/8).rotateX(Math.PI/2);
+const taper=new T.CylinderGeometry(.43,.5,1,8);
+const ink=0x151e2c,cloth=0x253347,plate=0x3d5266,edge=0xa5bac6,black=0x080f19;
+
+// 同一关节的硬表面零件烘焙为一张带顶点色的网格。
+function assembly(){
+  const points=[],colors=[],normals=[],indices=[];
+  const transform=new T.Matrix4(),quat=new T.Quaternion(),col=new T.Color();
+  function add(c,x,y,z,w,h,d,geo=cube,rx=0,ry=0,rz=0){
+    const g=geo.clone();
+    if(rx.isQuaternion)quat.copy(rx);else quat.setFromEuler(new T.Euler(rx,ry,rz));
+    g.applyMatrix4(transform.compose(V3(x,y,z),quat,V3(w,h,d)));
+    const start=points.length/3;
+    col.set(c);
+    for(let i=0;i<g.attributes.position.count;i++)colors.push(col.r,col.g,col.b);
+    points.push(...g.attributes.position.array);normals.push(...g.attributes.normal.array);
+    for(const n of g.index.array)indices.push(n+start);
+  }
+  function link(c,a,b,w,d=w){
+    const v=b.clone().sub(a),m=a.clone().lerp(b,.5);
+    add(c,m.x,m.y,m.z,w,v.length()+.018,d,taper,new T.Quaternion().setFromUnitVectors(V3(0,1,0),v.normalize()));
+  }
+  function finish(){
+    const geometry=new T.BufferGeometry();
+    for(const [name,array] of [['position',points],['color',colors],['normal',normals]]){
+      geometry.setAttribute(name,new T.Float32BufferAttribute(array,3));
+    }
+    geometry.setIndex(indices);
+    const mesh=new T.Mesh(geometry,new T.MeshStandardMaterial({vertexColors:true,roughness:.57,metalness:.17,flatShading:true}));
+    mesh.castShadow=true;
+    return mesh;
+  }
+  return {add,link,finish};
+}
+
+export function operator(profile,team){
+  const g=new T.Group(),b=assembly(),c=profile.color;
+  const stripe=team==='ally'?0x31ffdc:0xff354e;
+  const shield=profile.role==='Sentinel',scout=profile.role==='Initiator';
+  const light=profile.role==='Duelist',hood=profile.role==='Controller';
+  b.add(cloth,0,1.2,0,.49,.59,.33,taper);
+  b.add(c,0,1.35,0,shield?.61:.55,.3,.37,taper);
+  b.add(ink,0,.92,0,.46,.19,.32,bevel);
+  b.add(black,0,1,0,.51,.087,.35,bevel);
+  b.add(edge,0,.99,-.183,.102,.061,.024);
+  b.add(ink,0,1.29,-.142,.4,.37,.124,bevel);
+  b.add(plate,0,1.345,-.207,.36,.2,.03,bevel);
+  b.add(stripe,0,1.377,-.225,.22,.035,.02);
+  b.add(ink,0,1.25,.197,.39,.46,.22,bevel);
+  b.add(plate,0,1.23,.296,.32,.36,.074,bevel);
+  b.add(c,0,1.28,.341,.24,.21,.031,bevel);
+  b.add(stripe,0,1.39,.346,.26,.047,.02);
+  if(scout)b.add(edge,-.15,1.52,.213,.015,.36,.015,tube);
+  if(hood)b.add(c,0,1.49,.04,.59,.22,.46,taper);
+  if(light)b.add(c,-.19,.88,.16,.14,.42,.042,cube,-.26,0,-.16);
+  b.add(black,0,1.54,0,.21,.2,.2,tube);
+  b.add(hood?c:ink,0,1.673,0,.342,.389,.364,shell);
+  b.add(light?c:plate,0,1.771,.008,.36,.21,.382,shell);
+  b.add(ink,0,1.747,-.15,.326,.046,.187,bevel,-.12);
+  b.add(black,0,1.665,-.136,.312,.139,.116,bevel);
+  b.add(stripe,0,1.682,-.194,.256,.041,.019,bevel);
+  b.add(plate,0,1.582,-.14,.174,.13,.114,bevel,.27);
+  for(let i=0;i<3;i++)b.add(black,0,1.56+i*.023,-.202,.077,.009,.017);
+  const legs=[];
+  for(const side of [-1,1]){
+    b.add(black,side*.161,1.663,0,.071,.166,.146,bevel);
+    b.add(c,side*.187,1.67,0,.032,.1,.091,bevel);
+    b.add(stripe,side*.115,1.29,.366,.05,.142,.012,cube,0,0,-side*.55);
+    b.add(ink,side*.218,1.04,-.153,.095,.15,.105,bevel);
+    b.add(plate,side*.118,1.145,-.208,.108,.151,.062,bevel);
+    b.add(c,side*.118,1.2,-.246,.098,.033,.017);
+    const thigh=assembly(),shin=assembly();
+    thigh.add(cloth,0,-.194,0,.221,.419,.258,taper);
+    thigh.add(ink,0,-.221,0,.23,.064,.271,tube);
+    thigh.add(plate,side*.102,-.186,0,.06,.213,.19,bevel);
+    thigh.add(c,side*.109,-.127,0,.06,.029,.178);
+    shin.add(ink,0,-.185,0,.166,.39,.186,taper);
+    shin.add(plate,0,-.216,-.057,.152,.245,.113,bevel);
+    shin.add(plate,0,0,-.085,.19,.171,.139,bevel);
+    shin.add(c,0,.014,-.152,.116,.039,.026);
+    shin.add(ink,0,-.377,-.048,.192,.135,.315,bevel);
+    shin.add(black,0,-.43,-.047,.194,.042,.316);
+    const hip=thigh.finish(),knee=shin.finish();
+    hip.position.set(side*.123,.87,0);knee.position.y=-.414;hip.add(knee);g.add(hip);legs.push({hip,knee,side});
+  }
+  const torso=b.finish(),arms=new T.Group();
+  arms.position.set(0,1.38,0);torso.add(arms);g.add(torso);
+  g.userData={torso,arms,legs,pose:0,weapon:null};
+  return g;
+}
+
+const lengths={classic:.235,shorty:.33,bandit:.29,ghost:.28,frenzy:.22,sheriff:.338,
+  stinger:.39,spectre:.432,bucky:.54,judge:.475,bulldog:.448,guardian:.61,
+  phantom:.52,vandal:.55,warden:.615,outlaw:.625,operator:.735,marshal:.675,ares:.56,odin:.596};
+
+// 第三人称武器与手臂共用俯仰轴，每次切枪时更新握姿。
+export function equipOperator(rig,weapon,profile,team){
+  const {arms}=rig;
+  if(rig.weapon===weapon.id)return;
+  rig.weapon=weapon.id;
+  for(const child of arms.children){child.geometry.dispose();child.material.dispose();}
+  arms.clear();
+  const b=assembly(),L=lengths[weapon.id]||.36;
+  const pistol=weapon.def.cat==='pistol',knife=weapon.def.cat==='melee';
+  const x=.106,z=-.337;
+  for(const s of [-1,1]){
+    const elbow=V3(s*.319,-.214,-.179),hand=V3(x+(s<0?-.04:.018),-.077,z-(s<0?(pistol?.069:.275):0));
+    if(knife&&s<0)hand.set(-.23,-.18,-.42);
+    b.link(cloth,V3(s*.253,.035,0),elbow,.17);
+    b.add(profile.color,s*.283,.016,-.036,.213,.205,.26,bevel,.23);
+    b.add(team==='ally'?0x32f2d0:0xff384f,s*.283,.015,-.045,.224,.061,.276,bevel,.23);
+    b.link(plate,elbow,hand,.134);
+    b.add(ink,hand.x,hand.y,hand.z,.116,.123,.15,shell);
+  }
+  b.add(ink,x,-.032,z,.055,.15,.076,bevel,.18);
+  if(knife)b.add(edge,x,.049,z-.108,.025,.042,.234,bevel);
+  else{
+    b.add(ink,x,.009,z-L*.37,.092,.119,L*.86,bevel);
+    b.add(plate,x,.052,z-L*.4,.082,.062,L*.92,bevel);
+    b.add(black,x,.026,z-L*.92,.042,.042,L*.54,bevel);
+    if(!pistol){
+      b.add(ink,x,0,z+.105,.081,.11,.28,bevel);
+      b.add(black,x,-.114,z-.095,.062,.157,.081,bevel,-.16);
+    }
+    if(weapon.def.ads?.scope)b.add(black,x,.115,z-.11,.073,.075,.28,bevel);
+  }
+  arms.add(b.finish());
+}
+
+export function poseOperator(rig,ent,time,dt){
+  const {torso,arms,legs}=rig,step=Math.min(1,Math.hypot(ent.vel.x,ent.vel.z)/5);
+  rig.pose+=((ent.crouch?1:0)-rig.pose)*Math.min(1,dt*18);
+  const q=rig.pose,phase=time*10+ent.id;
+  const drop=q*.365+step*Math.abs(Math.sin(phase))*.045;
+  torso.position.y=-drop;
+  torso.position.z=q*.055;
+  torso.rotation.z=Math.sin(phase)*step*.024;
+  arms.rotation.x=T.MathUtils.clamp(ent.pitch,-.67,.76)+Math.max(0,.11-(time-ent.lastShotAt))*.64;
+  for(const {hip,knee,side} of legs){
+    const stride=Math.sin(phase)*step*side;
+    const bend=.11+q*.87+Math.max(0,Math.cos(phase)*side)*step*.4;
+    hip.position.y=.87-drop;
+    hip.rotation.x=bend+stride*(.49-.26*q);
+    hip.rotation.z=side*(.056+q*.16);
+    knee.rotation.x=-bend*1.94;
+  }
+}
+
+export function viewEquipment(g,w,dark,accent,mode,agentColor){
+  const b=assembly(),L=lengths[w.id]||.48;
+  const id=w.id,pistol=w.def.cat==='pistol',heavy=w.def.cat==='heavy',short=id==='shorty';
+  const drum=heavy||id==='judge',scope=w.def.ads?.scope;
+  const tint=dark.color.getHex(),gold=0xeeb658;
+  function inset(x,y,z,width,height,depth,mat,angle=0){
+    const mesh=new T.Mesh(bevel.clone().scale(width,height,depth),mat);
+    mesh.position.set(x,y,z);mesh.rotation.x=angle;g.add(mesh);
+  }
+  function glove(x,y,z,s){
+    const wrist=V3(x+s*.044,y-.066,z+.061),hand=V3(x,y,z);
+    b.link(cloth,wrist,V3(x+s*.175,y-.159,z+.296),.128);
+    b.link(plate,wrist,V3(x+s*.069,y-.093,z+.126),.135);
+    b.link(ink,wrist,hand,.106);
+    b.add(ink,x,y,z,.104,.127,.126,shell);
+    for(let i=0;i<4;i++){
+      b.add(cloth,x-s*.031,y+.036-i*.021,z-.035,.062,.025,.051,bevel,.05);
+      b.add(plate,x+s*.031,y+.043-i*.021,z-.037,.033,.024,.03,bevel);
+    }
+    b.add(plate,x+s*.018,y+.049,z+.009,.069,.039,.053,bevel,.38);
+    b.add(agentColor,x+s*.018,y+.066,z+.012,.043,.009,.024,bevel,.38);
+    b.link(cloth,V3(x-s*.042,y+.023,z+.035),V3(x-s*.056,y+.048,z-.038),.035);
+  }
+  if(mode==='cast'){
+    glove(0,-.078,-.118,1);
+    const orb=new T.Mesh(new T.IcosahedronGeometry(.053,1),new T.MeshStandardMaterial({
+      color:agentColor,emissive:agentColor,emissiveIntensity:.68,flatShading:true}));
+    orb.position.set(0,.023,-.178);g.add(orb);
+    const orbit=new T.Mesh(new T.TorusGeometry(.07,.002,6,36),new T.MeshBasicMaterial({color:agentColor}));
+    orbit.position.copy(orb.position);orbit.rotation.x=1.27;g.add(orbit);
+    g.userData.orbit=orbit;
+  }else if(mode==='blade'){
+    glove(.008,-.024,-.03,1);
+    inset(0,0,-.027,.037,.046,.171,dark);
+    inset(0,0,-.118,.056,.087,.018,accent);
+    b.add(edge,0,.003,-.214,.017,.059,.195,bevel);
+    b.add(edge,0,.01,-.313,.039,.05,.085,taper,-Math.PI/2);
+    inset(0,.009,-.193,.019,.012,.145,accent);
+    for(let i=0;i<6;i++)b.add(black,0,-.02,-.134-i*.011,.02,.009,.005);
+  }else if(mode==='launcher'){
+    glove(.008,-.105,-.082,1);glove(-.041,-.091,-.36,-1);
+    inset(0,0,-.272,.14,.14,.61,dark);
+    for(const z of [-.562,-.502,-.21,-.03])inset(0,0,z,.157,.157,.034,accent);
+    b.add(plate,0,.069,-.21,.05,.06,.185,bevel);
+  }else{
+    const wide=drum?.077:short?.069:pistol?.048:.062;
+    const top=pistol?.037:.045;
+    const wheel=id==='sheriff'||id==='bandit';
+    const suppressed=['ghost','spectre','phantom'].includes(id);
+    inset(0,0,-L*.35,wide,.084,L*.72,dark);
+    b.add(plate,0,top-.01,-L*.425,wide+.001,.032,L*.82,bevel);
+    b.add(ink,0,-.067,-.052,.044,.12,.065,bevel,.24);
+    b.add(black,0,-.057,-.106,.018,.008,.077);
+    b.add(ink,0,-.042,-.14,.012,.04,.012,bevel,-.23);
+    glove(.006,-.091,-.053,1);
+    const support=pistol&&!short?-.08:-L*.78;
+    glove(-.028,pistol&&!short?-.108:-.066,support,-1);
+    for(const sign of [-1,1]){
+      const x=sign*wide*.5;
+      inset(x,.014,-L*.37,.006,.018,L*.39,accent);
+      b.add(black,x,-.005,-L*.37,.008,.013,L*.42);
+      for(let i=0;i<6;i++)b.add(plate,x,-.001,-.016-i*.011,.008,.058,.005,bevel,-.32);
+      for(const k of [.27,.55]){
+        b.add(black,x,-.019,-L*k,.013,.014,.012,tube,0,0,Math.PI/2);
+        b.add(edge,x*1.16,-.019,-L*k,.004,.006,.005,bevel);
+      }
+    }
+    if(pistol){
+      b.add(plate,0,.006,.003,.036,.047,.01,bevel);
+      b.add(ink,0,.012,.01,.026,.03,.009,bevel);
+      b.add(edge,0,.012,.016,.016,.006,.005);
+    }
+    if(wheel){
+      b.add(plate,0,.005,-.112,.081,.083,.093,bevel);
+      for(let i=0;i<6;i++)b.add(gold,.028*Math.cos(i*1.047),.005+.028*Math.sin(i*1.047),-.065,.013,.013,.013,bevel);
+    }
+    if(!pistol||short){
+      inset(0,0,-L*.813,wide+.009,.074,L*.355,dark);
+      for(let j=0;j<6;j++){
+        b.add(black,0,.011,-L*(.684+j*.047),wide+.012,.015,L*.031,bevel,.32);
+        b.add(plate,0,-.021,-L*(.684+j*.047),wide+.012,.009,L*.029,bevel,.32);
+      }
+    }
+    if(!pistol){
+      inset(0,-.007,.054,.046,.066,.128,dark);
+      b.add(ink,0,-.014,.128,.058,.089,.022,bevel);
+      if(drum){
+        b.add(ink,0,-.088,-L*.445,.143,.102,.143,tube,0,0,Math.PI/2);
+        for(let i=0;i<7;i++)b.add(gold,-.046,-.028,-L*.21-i*.018,.012,.046,.012,tube);
+      }else{
+        b.add(plate,0,-.094,-L*.436,.052,.137,.086,bevel,-.21);
+        inset(0,-.16,-L*.423,.058,.025,.09,accent,-.21);
+      }
+      for(let j=0;j<13;j++)b.add(ink,0,.052,-.044-j*.024,.038,.012,.014,bevel);
+    }
+    if(scope){
+      b.add(ink,0,.066,-.164,.032,.04,.165);
+      inset(0,.095,-.16,.061,.061,.247,dark);
+      for(const z of [-.287,-.165,-.052])inset(0,.095,z,.077,.077,.031,accent);
+      b.add(black,0,.095,-.03,.069,.069,.015,bevel);
+      b.add(0x278eab,0,.095,-.021,.054,.054,.009,bevel);
+      b.add(ink,0,.134,-.165,.044,.03,.044,tube);
+    }else{
+      b.add(black,0,top+.013,-.036,.049,.021,.028,bevel);
+      for(const sign of [-1,1]){
+        b.add(ink,.017*sign,top+.026,-.037,.012,.02,.025,bevel);
+        b.add(0x63ffe4,.017*sign,top+.029,-.024,.006,.006,.004,bevel);
+      }
+      b.add(black,0,top+.004,-L*.91,.014,.049,.014,bevel);
+      b.add(gold,0,top+.028,-L*.91,.009,.014,.009);
+    }
+    const twin=w.def.twin||short;
+    for(const x of twin?[-.017,.017]:[0]){
+      b.add(ink,x,.012,-L*.926,.032,.032,L*.34,bevel);
+      const m=suppressed?.163:.05;
+      inset(x,.012,-L*1.04-m/2,twin?.033:.046,twin?.033:.046,m,dark);
+      inset(x,.012,-L*1.04-m*.84,twin?.035:.048,twin?.035:.048,.011,accent);
+    }
+    b.add(tint,0,.01,-L*.8,wide*.86,.062,L*.32,bevel);
+  }
+  g.add(b.finish());
+  g.traverse(mesh=>{
+    if(!mesh.isMesh)return;
+    mesh.castShadow=false;
+    if(mesh.material.emissive?.getHex()===0)mesh.material.emissive.setHex(0x111827);
+  });
+}

@@ -1,5 +1,5 @@
 import { G } from './state.js';
-import { V3, dist2d, yawTo, pitchTo, angDiff, clamp, rand, pick, gauss, deg, dirFromYawPitch } from './utils.js';
+import { V3, rayAABB, dist2d, yawTo, pitchTo, angDiff, clamp, rand, pick, gauss, deg, dirFromYawPitch } from './utils.js';
 import { curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyePos, losBlocked, updateBodyPose, rayWalls } from './combat.js';
 import { sameFloor, findPath, inSite, nearestWp, pathClear, snapToNav, navDistance, atNavGoal } from './map.js';
 import { useAbility, botCast } from './abilities.js';
@@ -42,7 +42,7 @@ export function resetBotRound(ent){
   a.fellBack = false; a.fallbackUntil = 0;
   a.repositioned = false; a.introtGate = 0;
   a.lootDrop = null;
-  a.lurkJoinT = 0;
+  a.lurkJoinT = 0; a.flank=false; a.orderPos=null; a.retakeStart=a.retakeHold=null; a.repathT=0;
   a.routeAttempt = 0;
   a.teamRole = assignTeamRole(a.role, sideOf(ent));
   a.lane = null; a.contactMemory = null; a.pendingContact = null;
@@ -50,7 +50,7 @@ export function resetBotRound(ent){
   a.pathPending = null;
   a.assaultRole = null; a.escape = null;
   a.lastPos.copy(ent.pos); a.lastGoalDist = undefined;
-  a.backUntil = 0; a.wdKick = 0;
+  a.backUntil = a.detourT = a.recoveryAt = a.wdKick = 0;
   a.planStartAt = G.now + rand(.1, .9);
   a.anchor = ent.pos.clone();
   a.wander = null; a.wanderT = 0; a.wanderYaw = ent.yaw;
@@ -183,7 +183,7 @@ function setPath(bot, dest, alternate=false){
   a.pathPending = null;
   if(alternate) a.routeAttempt = (a.routeAttempt + 1) % 7;
   const routeSeed = a.routeSeed + a.routeAttempt * 31;
-  const raw = findPath(bot.pos, dest, routeSeed);
+  const raw = findPath(bot.pos,dest,routeSeed,bot.team);
   a.path = raw.length ? raw : [];
   if(raw.length){
     const dc = dest.clone ? dest.clone() : V3(dest.x,0,dest.z);
@@ -205,7 +205,9 @@ function lookaheadTarget(bot, path, pathI){
   for(let i = pathI + 1; i < path.length && i <= pathI + maxSteps; i++){
     const wp = path[i];
     if(waypointDistance(bot.pos, wp) > maxD) break;
-    if(pathClear(from, wp, .45)) best = i;
+    if(G.zones.some(z=>z.dps>0&&z.owner?.team!==bot.team&&G.now<z.until &&
+        (z.type==='orbital'||sameFloor(bot.pos,z.pos)) && dist2d(wp,z.pos)<z.r+1.2))break;
+    if(pathClear(from,wp,.45))best=i;
   }
   return path[best];
 }
@@ -248,7 +250,9 @@ function followPath(bot, dt, sprint=true){
     bot.yaw += angDiff(bot.yaw, aimY) * Math.min(1, dt*8);
     bot.pitch *= (1 - dt*4);
   }
-  bot.walking = a.state==='execute' && a.goal && dist2d(bot.pos, a.goal) < 15 && (G.match.strategy?.pace) !== 'rush';
+  const pace=sideOf(bot)==='atk'?G.match.strategy?.pace:bot.team==='ally'&&G.match.directive?.key===8?'slow':'default';
+  bot.walking=G.match.phase==='live' && (pace==='slow' && ['advance','execute','post'].includes(a.state) ||
+    pace==='default' && a.state==='execute' && a.goal && dist2d(bot.pos,a.goal)<15);
   let spd = moveSpeed(bot) * (sprint?1:.55);
   // 离最终目标很近时减速
   if(a.pathI >= a.path.length-1 && a.goal){
@@ -337,21 +341,23 @@ function stuckCheck(bot, dt){
       a.sideDir = leftD > rightD ? -1 : 1;
       a.sideUntil = G.now + .6;
     }
-    if(a.stuckT > 1.0 && !a.backUntil && !a.sideUntil){
+    if(a.stuckT > 1.0 && G.now>a.backUntil+.5 && G.now>a.sideUntil){
       a.backUntil = G.now + .45; // 先反向退
     }
-    if(a.stuckT > 1.8 && a.goal){
+    if(a.stuckT > 1.8 && a.goal && G.now-a.detourT>1){
       a.detourT = G.now;
       setPath(bot, a.goal, true);
-      a.stuckT = 1.0;
+
     }
-    if(a.stuckT > 3.5 && !a.target){
+    if(a.stuckT > 3.5 && !a.target && G.now-(a.recoveryAt||0)>2){
+      a.recoveryAt=G.now;
       const w = G.map.wps[nearestWp(bot.pos)];
       const offGraph = waypointDistance(bot.pos, w) > 2.5;
       if(offGraph){
         bot.pos.x = w.x; bot.pos.z = w.z; bot.pos.y = Math.max(0, w.y - 1.1); bot.vel.set(0,0,0);
       }
-      a.stuckT = 0; a.sideUntil = 0; a.backUntil = 0; a.lastGoalDist = undefined;
+      if(offGraph)a.stuckT=0;
+      a.sideUntil = 0; a.backUntil = 0; a.lastGoalDist = undefined;
       if(a.goal) setPath(bot, a.goal, true);
     }
     // 放弃无望目标
@@ -417,7 +423,8 @@ function combatUpdate(bot, dt){
   // 瞄准点 + 移动预判
   const aimP = eyePos(t);
   if(!a.aimHead) aimP.y -= t.crouch ? .35 : .48;
-  const leadK = d * .022 * (.3 + .7*D());
+  // 即时命中只需补偿转向延迟，避免远距离瞄到目标身前。
+  const leadK = .055 * D();
   aimP.x += clamp(t.vel.x * leadK, -1.4, 1.4);
   aimP.z += clamp(t.vel.z * leadK, -1.4, 1.4);
 
@@ -492,10 +499,23 @@ function combatUpdate(bot, dt){
 
   if(G.now < a.reactAt || w.reloadEnd || G.now<bot.abilityState.dismissUntil) return;
   if(G.now >= w.nextFire && w.ammo > 0){
+    if(Math.abs(angDiff(bot.yaw,ty))>Math.atan2(.6,d)+.04 || Math.abs(tp-bot.pitch)>.14)return;
+    // 队友穿过枪线时停火，侧移寻找射击角度。
+    const dx=aimP.x-eye.x,dz=aimP.z-eye.z;
+    for(const mate of G.ents){
+      if(mate===bot||!mate.alive||mate.team!==bot.team)continue;
+      const u=((mate.pos.x-eye.x)*dx+(mate.pos.z-eye.z)*dz)/(dx*dx+dz*dz||1);
+      if(u<=0||u>=1)continue;
+      const y=eye.y+(aimP.y-eye.y)*u-mate.pos.y;
+      if(y<0 || y>(mate.crouch?1.35:1.85) || Math.hypot(eye.x+dx*u-mate.pos.x,eye.z+dz*u-mate.pos.z)>.36)continue;
+      a.burstLeft=0; a.burstPause=G.now+.12;
+      bot.vel.x=Math.cos(bot.yaw)*a.strafeDir*2;bot.vel.z=-Math.sin(bot.yaw)*a.strafeDir*2;
+      return;
+    }
     if(a.burstLeft <= 0){
       if(G.now < a.burstPause) return;
       const closeBonus = d < 12 ? 4 : 0;
-      a.burstLeft = w.def.alt ? Math.round(rand(3, 5 + 4*D() + closeBonus)) : 1;
+      a.burstLeft = w.def.alt ? (d>24?Math.round(rand(2,4)):Math.round(rand(3, 5 + 4*D() + closeBonus))) : 1;
       a.aimHead = Math.random() < (.1 + .3*D()) && d < 24;
     }
     a.burstLeft--;
@@ -709,6 +729,10 @@ function buyWander(bot, dt){
 
 // ---------- bot 间分离力（防止叠在一起互堵门） ----------
 function separateBots(){
+  for(const e of G.ents)if(e.ai){
+    e.ai.separation??=V3();
+    e.ai.separation.set(0,0,0);
+  }
   for(let i=0;i<G.ents.length;i++){
     const a=G.ents[i]; if(a.isPlayer || !a.alive || !a.ai) continue;
     for(let j=i+1;j<G.ents.length;j++){
@@ -716,8 +740,9 @@ function separateBots(){
       const dx=a.pos.x-b.pos.x, dz=a.pos.z-b.pos.z, d=Math.hypot(dx,dz)||.01;
       if(d < .85 && sameFloor(a.pos,b.pos,.8)){
         const push = (.85-d)*1.2;
-        a.vel.x += dx/d*push; a.vel.z += dz/d*push;
-        b.vel.x -= dx/d*push; b.vel.z -= dz/d*push;
+        const sx=dx/d*push,sz=dz/d*push;
+        a.ai.separation.x+=sx;a.ai.separation.z+=sz;
+        b.ai.separation.x-=sx;b.ai.separation.z-=sz;
       }
     }
   }
@@ -753,6 +778,7 @@ export function updateBots(dt){
   const m = G.match;
   if(!m || m.phase==='select' || m.phase==='over' || m.phase==='end') return;
   pathBudget = 2;
+  separateBots();
   for(const bot of G.ents){
     if(!bot.isPlayer && !bot.alive && bot.agent==='clove' && bot.abilityState.cloveReviveUntil>G.now &&
         bot.abilityState.cloveReviveUntil-G.now<4 && bot.ult>=AGENTS.clove.ultCost) useAbility(bot,'x');
@@ -770,8 +796,7 @@ export function updateBots(dt){
       // 防守方开局立刻前往点位架枪（像真人一样提前就位）；进攻方在天幕内自由活动
       if(sideOf(bot)==='def' && G.map.defPostList?.length){
         if(!a.hold){
-          const posts = G.map.defPostList;
-          const p = posts[a.role % posts.length];
+          const p=defensePost(bot);
           a.hold = tacticalPos(p);
           a.holdLook = V3(p.look[0],p.look[2] ?? 1.5,p.look[1]);
           a.goal = a.hold;
@@ -804,14 +829,15 @@ export function updateBots(dt){
     // 技能区躲避：优先级最高
     const dz = G.zones.find(z=>z.dps>0 && z.owner?.team!==bot.team &&
       !(z.healOwner && z.owner===bot) && dist2d(bot.pos,z.pos)<z.r+.6 && (z.type==='orbital'||sameFloor(bot.pos,z.pos)));
-    if(dz){
+    if(dz || (a.escape && a.escape.until>G.now && a.escape.zone.until>G.now)){
       if(bot.channel) G.hooks.stopChannel?.(bot);
-      escapeZone(bot,dz);
+      escapeZone(bot,dz||a.escape.zone);
       moveEntity(bot, dt);
       updateBodyPose(bot);
       continue;
     }
 
+    if(a.escape && a.goal)setPath(bot,a.goal,true);
     a.escape = null;
     if(G.now<bot.flashUntil){
       a.target=null;
@@ -834,13 +860,29 @@ export function updateBots(dt){
     }
     if(G.now<bot.dashUntil){ moveEntity(bot,dt);updateBodyPose(bot);continue; }
     if(a.target && a.target.alive) combatUpdate(bot, dt);
-    else { bot.crouch = false; navUpdate(bot, dt); }
+    else {
+      bot.crouch=false;
+      navUpdate(bot,dt);
+      if(!bot.channel && a.state!=='defuse')bot.vel.add(a.separation);
+    }
 
     moveEntity(bot, dt);
     stuckCheck(bot, dt);
     updateBodyPose(bot);
   }
-  separateBots();   // 分离力每帧一次（此前在循环内重复执行导致互相推挤乱走）
+
+}
+
+function defensePost(bot){
+  const order=bot.team==='ally' && G.match.directive;
+  const i=bot.ai.role;
+  if(order?.site){
+    const holds=G.map.atkHolds[order.site];
+    const pos=i<holds.length?holds[i].p:G.map.sites[order.site].plant;
+    return {p:pos,look:G.map.chokes[order.site]};
+  }
+  const posts=G.map.defPostList;
+  return posts[i%posts.length];
 }
 
 function think(bot){
@@ -867,15 +909,15 @@ function think(bot){
     a.acqT = 0;
     const reactMul = 1.85 - D();
     a.reactAt = G.now + rand(.14, .38) * reactMul;
+  } else if(t){
+    a.lastSeenPos.copy(t.pos);a.lastSeenAt=G.now;
+    a.contactMemory=updateContactMemory(a.contactMemory,{kind:'sight',pos:t.pos,sourceId:t.id},G.now,D());
   } else if(a.target){
     if(!a.target.alive){ a.target = null; a.acqT = 0; }
     else {
       const eye = eyePos(bot), te = eyePos(a.target);
       if(losBlocked(eye, te) || dist2d(bot.pos,a.target.pos) > 60){
-        a.contactMemory = updateContactMemory(a.contactMemory,
-          {kind:'sight',pos:a.target.pos,sourceId:a.target.id},G.now,D());
-        const estimate=estimatedContact(bot,a.contactMemory);
-        a.lastSeenAt = G.now; a.lastSeenPos.copy(estimate);
+        // 丢失视野后只追踪最后一次可见位置。
         a.target = null; a.acqT = 0;
         // 携弹者不追猎（专注进点下包），其他人追击
         if(G.match.spike?.carrier !== bot) a.state = 'hunt';
@@ -918,13 +960,19 @@ function think(bot){
   }
 
   const side = sideOf(bot);
-  if(bot.team==='ally' && G.now<G.match.rally?.until && G.match.phase==='live' && !bot.channel){
-    const goal=G.match.rally.pos;
-    a.state='rally'; a.goal=goal;
-    if(needRepath(bot,goal))setPath(bot,goal);
+  const cmd=bot.team==='ally' && m.directive;
+  if([5,6].includes(cmd?.key) && m.phase==='live' && !bot.channel && m.spike.state!=='dropped' &&
+      !(m.spike.carrier===bot && (inSite(bot.pos)||m.tPhase-G.now<20))){
+    if(a.state!=='rally'){
+      const angle=a.role*Math.PI/2;
+      a.goal=cmd.key===6?a.orderPos?.clone()||bot.pos.clone():tacticalPos(
+        V3(cmd.pos.x+2.6*Math.cos(angle),cmd.pos.y,cmd.pos.z+2.6*Math.sin(angle)));
+      a.state='rally'; a.repathT=0;
+    }
+    if(!atNavGoal(bot.pos,a.goal,1.4)&&needRepath(bot,a.goal))setPath(bot,a.goal);
     return;
   }
-  if(a.state==='rally')a.state=side==='atk'?'wait':'post';
+  if(a.state==='rally'){a.state='wait';a.hold=a.goal=null;a.path=[];a.pathPending=null;}
   if(side==='atk') thinkAttack(bot);
   else thinkDefend(bot);
 }
@@ -941,7 +989,7 @@ function thinkAttack(bot){
 
   // 稳定分工与路线预约：entry/trader 同路补枪，info 走中路，lurker 走侧翼。
   if(!a.assaultRole){
-    a.assaultRole = a.teamRole || assignTeamRole(a.role,'atk');
+    a.assaultRole = a.flank?'lurker':a.teamRole || assignTeamRole(a.role,'atk');
     const reservations = new Map();
     for(const mate of G.ents){
       if(mate===bot || !mate.alive || mate.team!==bot.team || !mate.ai?.lane) continue;
@@ -955,7 +1003,10 @@ function thinkAttack(bot){
   }
 
   if(sp.state==='dropped'){
-    if(!sp.claimer || !sp.claimer.alive) sp.claimer = bot;
+    if(!sp.claimer?.alive || sp.claimer.channel==='downed'){
+      sp.claimer=G.ents.filter(e=>e.alive && e.team===bot.team && e.ai && e.channel!=='downed')
+        .sort((a,b)=>navDistance(a.pos,sp.pos)-navDistance(b.pos,sp.pos))[0];
+    }
     if(sp.claimer === bot){ a.state='fetch'; a.goal = sp.pos; if(needRepath(bot, sp.pos)) setPath(bot, sp.pos); return; }
   }
   if(sp.state==='planted'){
@@ -996,7 +1047,9 @@ function thinkAttack(bot){
   a.planSite = site;
 
   // 分工路线
-  const isLurker = a.assaultRole==='lurker' && sp.carrier!==bot && G.map.siteKeys.length>1;
+  const isLurker = stg.coord==='split' && a.assaultRole==='lurker' && sp.carrier!==bot &&
+    G.map.siteKeys.length>1 && G.ents.some(e=>e!==bot&&e.ai&&e.alive&&e.team===bot.team);
+  if(!isLurker && a.flags.lurk){a.flags.lurk=false;a.state='wait';}
   const isScout  = a.assaultRole==='info' && !isLurker;
 
   switch(a.state){
@@ -1005,7 +1058,8 @@ function thinkAttack(bot){
       let dest = stagePos;
       const faking = stg.fake && !m.fakeDone && !isLurker && sp.carrier!==bot;
       if(isLurker){
-        const other = G.map.siteKeys.find(k=>k!==site);
+        const other=G.map.siteKeys.filter(k=>k!==site).sort((x,y)=>
+          dist2d(tacticalPos(G.map.stages[x]),stagePos)-dist2d(tacticalPos(G.map.stages[y]),stagePos))[0];
         const os = G.map.stages?.[other];
         if(os) dest = tacticalPos(os);
         a.flags.lurk = true;
@@ -1050,7 +1104,7 @@ function thinkAttack(bot){
         const mates = G.ents.filter(e=>e.alive && sideOf(e)==='atk' && !e.isPlayer && !e.ai?.flags.lurk);
         const near = mates.filter(e=>dist2d(e.pos, stagePos) < 13).length;
         const need = Math.max(1, Math.ceil(mates.length * (stg.coord==='group'?.6:.3)));
-        if(!m.executeT && (near >= need || G.now - a.stageAt > (stg.pace==='rush'?3:stg.pace==='slow'?9:5))){
+        if(!m.executeT && (stg.pace==='rush' || (near >= need && (stg.pace!=='slow'||G.now-a.stageAt>=2)) || G.now - a.stageAt > (stg.pace==='rush'?3:stg.pace==='slow'?9:5))){
           m.executeT = G.now; m.execSite = site;
         }
       }
@@ -1072,13 +1126,15 @@ function thinkAttack(bot){
     case 'execute': {
       if(a.assaultRole==='trader' && sp.carrier!==bot && G.now-m.executeT<9){
         const entry=G.ents.find(e=>e.alive && e.team===bot.team && e.ai?.assaultRole==='entry');
-        if(entry && tradeSpacing(navDistance(bot.pos,entry.pos))<.6){
+        if(entry && navDistance(bot.pos,entry.pos)>9 && tradeSpacing(navDistance(bot.pos,entry.pos))<.6){
           a.goal=entry.pos.clone();
           if(needRepath(bot,a.goal)) setPath(bot,a.goal);
           break;
         }
       }
-      if(sp.carrier===bot && inSite(bot.pos) && atNavGoal(bot.pos, plantPos, 4)){
+      const dest=sp.carrier===bot?plantPos:a.hold;
+      if(dest && a.goal!==dest && !atNavGoal(a.goal,dest,.5)){a.goal=dest;setPath(bot,dest);}
+      if(sp.carrier===bot && inSite(bot.pos)===site && atNavGoal(bot.pos, plantPos, 4)){
         a.state = 'plant';
       } else if(atNavGoal(bot.pos, a.goal, 3)){
         a.state='hold'; setPath(bot, a.goal);
@@ -1107,7 +1163,7 @@ function thinkAttack(bot){
     default: a.state = 'wait';
   }
 
-  if(sp.state==='carried' && sp.carrier===bot && m.executeT && a.state!=='plant' && inSite(bot.pos)){
+  if(sp.state==='carried' && sp.carrier===bot && m.executeT && a.state!=='plant' && inSite(bot.pos)===site){
     a.state = 'plant';
     a.goal = plantPos.clone();
   }
@@ -1137,7 +1193,9 @@ function thinkDefend(bot){
     const defenders = G.ents.filter(e=>e.alive && sideOf(e)==='def' && !e.isPlayer && e.channel!=='downed');
     const nearby = defenders.filter(e=>e!==bot && navDistance(e.pos,bot.pos)<12).length;
     const timeLeft = Math.max(0,sp.explodeAt-G.now);
-    if(!shouldGroupForRetake({aliveDefenders:defenders.length,nearbyDefenders:nearby,spikeTimeLeft:timeLeft})){
+    a.retakeStart??=G.now;
+    const travel=navDistance(bot.pos,sp.pos)/Math.max(2,moveSpeed(bot));
+    if(G.now-a.retakeStart<2.5 && timeLeft>travel+12 && !shouldGroupForRetake({aliveDefenders:defenders.length,nearbyDefenders:nearby,spikeTimeLeft:timeLeft})){
       let mate=null,md=Infinity;
       for(const e of defenders){ if(e===bot)continue; const d=navDistance(bot.pos,e.pos); if(d<md){md=d;mate=e;} }
       if(mate){ a.state='regroup'; a.goal=mate.pos.clone(); if(needRepath(bot,a.goal))setPath(bot,a.goal); return; }
@@ -1149,11 +1207,24 @@ function thinkDefend(bot){
       a.state='defuse'; bot.vel.x=0; bot.vel.z=0;
       return;
     }
-    a.state='retake'; a.goal = sp.pos;
-    if(needRepath(bot, sp.pos)) setPath(bot, sp.pos);
+    if(defuser!==bot && timeLeft>8){
+      const guards=defenders.filter(e=>e!==defuser);
+      const holds=G.map.atkHolds[sp.site];
+      const h=holds[guards.indexOf(bot)%holds.length];
+      if(!a.retakeHold)a.retakeHold=tacticalPos(h);
+      a.hold=a.retakeHold;a.holdLook=tacticalPos(G.map.chokes[sp.site]);
+    }else a.hold=null;
+    a.state='retake'; a.goal=a.hold||sp.pos;
+    if(needRepath(bot,a.goal))setPath(bot,a.goal);
     return;
   }
 
+  if(bot.team==='ally' && m.directive?.site){
+    if(!a.hold){const post=defensePost(bot);a.hold=tacticalPos(post);a.holdLook=tacticalPos(post.look);}
+    a.state='post';a.goal=a.hold;
+    if(needRepath(bot,a.goal))setPath(bot,a.goal);
+    return;
+  }
   if(a.state==='hunt'){
     if(dist2d(bot.pos, a.lastSeenPos) > 38){ a.state='post'; }
     else {
@@ -1202,8 +1273,7 @@ function thinkDefend(bot){
   }
 
   if(!a.hold){
-    const posts = G.map.defPostList;
-    const p = posts[bot.ai.role % posts.length];
+    const p=defensePost(bot);
     a.hold = tacticalPos(p);
     a.holdLook = V3(p.look[0],p.look[2] ?? 1.5,p.look[1]);
     a.state='post';
@@ -1248,11 +1318,46 @@ function moveDirect(bot, goal, dt, sprint=true){
   if(bot.stepAcc > 2.8 && !bot.walking && !bot.crouch){ bot.stepAcc=0; if(G.player?.alive) sfx.step(dist2d(bot.pos,G.player.pos),false,bot.pos); G.hooks.noise?.(bot.pos, bot); }
 }
 
+// 目标通路被可破坏的技能墙堵死时，瞄准挡路的一段。购买光幕不参与。
+function clearRoute(bot,dt){
+  const a=bot.ai,w=curWeapon(bot);
+  if(!G.dynColliders.length || bot.channel || !a.goal || !w.ammo || w.reloadEnd ||
+      atNavGoal(bot.pos,a.goal,1.5) || G.now<bot.abilityState.dismissUntil)return false;
+  const from=eyePos(bot);
+  let wp=a.goal;
+  for(let i=a.pathI;i<a.path.length;i++){
+    if(dist2d(bot.pos,a.path[i])>1.6){wp=a.path[i];break;}
+  }
+  const heading=V3(wp.x-from.x,0,wp.z-from.z);
+  const limit=Math.min(2.7,heading.length());
+  heading.normalize();
+  const hit=rayWalls(from,heading,limit);
+  if(hit>=limit)return false;
+  const wall=G.dynColliders.find(b=>Number.isFinite(b.hp)&&b.hp>0&&Math.abs(rayAABB(from,heading,b,limit)-hit)<.001);
+  if(!wall)return false;
+  bot.vel.x=bot.vel.z=0;
+  const yaw=yawTo(bot.pos,wp);
+  bot.yaw+=angDiff(bot.yaw,yaw)*Math.min(1,dt*14);
+  bot.pitch*=Math.max(0,1-dt*12);
+  if(G.now>=w.nextFire && Math.abs(angDiff(bot.yaw,yaw))<.1){
+    w.nextFire=G.now+w.def.fi;
+    w.ammo--;
+    if(w.id==='headhunter')bot.ab.q.n=w.ammo;
+    fireShot(bot,heading,w.def,0);
+    if(wall.hp<=0)a.repathT=0;
+  }
+  return true;
+}
+
 function navUpdate(bot, dt){
   const a = bot.ai, m = G.match, sp = m.spike;
 
+  if(clearRoute(bot,dt))return;
   if(a.state==='rally'){
-    if(atNavGoal(bot.pos,a.goal,2.2))bot.vel.x=bot.vel.z=0;
+    if(atNavGoal(bot.pos,a.goal,1.4)){
+      bot.vel.x=bot.vel.z=0;
+      if(a.contactMemory && G.now-a.lastSeenAt<3)bot.yaw+=angDiff(bot.yaw,yawTo(bot.pos,a.lastSeenPos))*Math.min(1,dt*6);
+    }
     else if(a.path.length) followPath(bot,dt,true);
     else moveDirect(bot,a.goal,dt,true);
     return;
@@ -1299,11 +1404,12 @@ function navUpdate(bot, dt){
     return;
   }
 
+  const sprint=a.state!=='post' || bot.team==='ally' && m.directive?.key===9;
   let arrived = false;
   if(a.path.length){
-    arrived = followPath(bot, dt, a.state!=='post');
+    arrived = followPath(bot, dt, sprint);
   } else if(a.goal){
-    moveDirect(bot, a.goal, dt, a.state!=='post');
+    moveDirect(bot, a.goal, dt, sprint);
   } else {
     arrived = true;
   }

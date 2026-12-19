@@ -47,11 +47,12 @@ function initThree(){
 
 function buildLights(md){
   // 环境光：清冷阴影 + 暖色地面反射，营造 Valorant 式高对比
-  const hemi = new THREE.HemisphereLight(md.sky.hemi[0], 0xaf9d92, 1.55);
+  const night=md.id==='chongqing';
+  const hemi = new THREE.HemisphereLight(md.sky.hemi[0],night?md.sky.hemi[1]:0xaf9d92,night?1.25:1.55);
   G.scene.add(hemi);
 
   // 主光源：强方向光，锐利阴影
-  sun = new THREE.DirectionalLight(md.sky.sun, 2.2);
+  sun = new THREE.DirectionalLight(md.sky.sun,night?1.45:2.2);
   sun.position.set(md.sky.sunPos[0], md.sky.sunPos[1], md.sky.sunPos[2]);
   sun.castShadow = true;
   sun.shadow.camera.left = -100; sun.shadow.camera.right = 100;
@@ -159,6 +160,7 @@ function stepFrame(dt){
     updateDeployables(dt);
     tickHealAndZones(dt);
   }
+  G.scene.userData.transit?.(G.now);
   updateFX(dt);pulseBarriers();updateHUD();
 }
 
@@ -174,11 +176,11 @@ function loop(){
   G.renderer.render(G.scene, G.camera);
 }
 
-window.advanceTime = ms => {
+window.advanceTime = (ms,render=true) => {
   if(!Number.isFinite(ms) || ms<=0 || G.paused) return;
   const steps=Math.ceil(ms*60/1000);
   for(let i=0;i<steps;i++) stepFrame(ms/1000/steps);
-  G.renderer?.render(G.scene,G.camera);
+  if(render)G.renderer?.render(G.scene,G.camera);
   last = performance.now();
 };
 
@@ -189,6 +191,7 @@ window.render_game_to_text = () => {
   const payload={
     coordinateSystem:'x east-west, y up, z north-south; positions are world meters',
     mode:G.match?.phase||'agent-select',map:G.map?.id||null,
+    radio:G.radioOpen,order:G.match?.directive?.label||null,
     paused:G.paused,buyOpen:G.buyOpen,menuOpen:G.menuOpen,locked:G.locked,freeLook:G.freeLook,
     remaining:Math.max(0,+((G.match?.tPhase||0)-G.now).toFixed(2)),
     observer:G.observerTarget?{id:G.observerTarget.id,firstPerson:!!G.spectatingEnt}:null,
@@ -226,6 +229,7 @@ function boot(){
   initPointerLock();
 
   function play(mapId,agentKey,observer){
+    if(started)return;
     initAudio();
     buildMap(G.scene, mapId);
     buildLights(G.map.data);
@@ -257,6 +261,7 @@ function boot(){
     });
     for(const obj of resources)obj.dispose();
     sun?.shadow.dispose(); sun=null;
+    delete G.scene.userData.transit;
     G.scene.clear();G.scene.add(G.camera);initFX(G.scene);
     Object.assign(G,{ents:[],player:null,match:null,map:null,colGrid:null,colliders:[],observer:false,
       observerTarget:null,spectatingEnt:null,paused:false,buyOpen:false,menuOpen:false,locked:false,

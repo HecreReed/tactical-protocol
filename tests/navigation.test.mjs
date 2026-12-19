@@ -85,3 +85,45 @@ test('snapToNav respects an explicitly requested floor', () => {
   assert.ok(Math.abs(upper.y - 3) < 1e-9);
   assert.ok(Math.abs(lower.y) < 1e-9);
 });
+
+test('Solstice takes the central crossing without looping around defender spawn',()=>{
+  const md=MAPS.find(m=>m.id==='solstice');
+  installMap(md);
+  const path=findPath(V3(0,0,57),point3(md.stages.C),2);
+  assert.ok(path.length>0 && path.length<85);
+  assert.ok(path.every(p=>p.z>=0));
+});
+
+test('navigation goes around temporary walls and reopens the lane after destruction',()=>{
+  G.map={wps:[V3(0,1.1,0),V3(1,1.1,0),V3(2,1.1,0),V3(1,1.1,1)],
+    edges:[[1,3],[0,2],[1,3],[0,2]]};
+  const route=()=>findPath(V3(0,0,0),V3(2,0,0))[1].z;
+  G.dynColliders=[{min:V3(.78,0,-.21),max:V3(1.2,2.2,.21),hp:180}];
+  assert.equal(route(),1);
+  G.dynColliders[0].hp=0;
+  assert.equal(route(),0);
+  G.dynColliders=[];
+});
+
+test('standing space around authored targets stays clear of walls and crates',()=>{
+  for(const map of MAPS){
+    const boxes=buildColliders(map,map.open);
+    for(const [label,raw] of tacticalPoints(map)){
+      const {x,y,z}=point3(raw);
+      const blocked=boxes.some(b=>b.max.y>y+.35 && b.min.y<y+1.75 &&
+        x>b.min.x-1 && x<b.max.x+1 && z>b.min.z-1 && z<b.max.z+1);
+      assert.equal(blocked,false,map.id+' '+label);
+    }
+  }
+});
+
+test('a burning choke diverts opponents but does not send allies around their own fire',()=>{
+  G.map={wps:[V3(0,1.1,0),V3(3,1.1,0),V3(6,1.1,0),V3(3,1.1,3)],
+    edges:[[1,3],[0,2],[1,3],[0,2]]};
+  G.dynColliders=[];
+  G.zones=[{pos:V3(3,0,0),dps:20,owner:{team:'ally'},r:1,until:G.now+3}];
+  const route=team=>findPath(V3(0,0,0),V3(6,0,0),0,team)[1].z;
+  assert.equal(route('enemy'),3);
+  assert.equal(route('ally'),0);
+  G.zones=[];
+});

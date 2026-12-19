@@ -159,3 +159,25 @@ test('the last Clove can revive once and clears the corpse',()=>{
   assert.equal(p.alive,true);assert.equal(G.corpses.length,0);
   assert.equal(useAbility(p,'x'),false);
 });
+
+test('a new barrier cannot trap a player standing across the middle segment',()=>{
+  const p=unit('sage');
+  const pieces=spawnWall(p.pos,0,10);
+  assert.equal(pieces.length,4);
+  assert.ok(pieces.every(w=>w.max.x<-.38||w.min.x>.38));
+});
+
+test('smoke, ground effects and their particles share the same clock and lifetime',()=>{
+  const s=spawnSmoke(V3(0,0,-2),3,2);
+  const z=spawnZone('orbital',V3(1,0,1),4,2,0,null);
+  G.now+=1;
+  updateFX(1);
+  assert.equal(s.mesh.material.depthWrite,true);
+  for(const part of [s.mesh,z.mesh,z.sparks,z.beam]){
+    assert.equal(part.material.uniforms.phase.value,.5);
+  }
+  G.now+=1;
+  updateFX(1);
+  assert.equal(G.smokes.length+G.zones.length,0);
+  assert.equal(G.scene.children.length,0);
+});

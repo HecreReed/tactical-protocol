@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { G } from './state.js';
 import { V3, dirFromYawPitch, dist2d, yawTo, deg, rand, angDiff, clamp, gauss } from './utils.js';
 import { AGENTS } from './config.js';
-import { spawnSmoke, spawnZone, spawnWall, targetRing, teleportFX, flashFX, spawnTurret, spawnTrap, spawnDevice, suppressFX, explosionFX, tracer, removeMesh, attachProjectileVisual, updateProjectileVisual, removeProjectileVisual } from './effects.js';
+import { castFX, gravityFX, healingFX, spawnSmoke, spawnZone, spawnWall, targetRing, teleportFX, flashFX, spawnTurret, spawnTrap, spawnDevice, suppressFX, explosionFX, tracer, removeMesh, attachProjectileVisual, updateProjectileVisual, removeProjectileVisual } from './effects.js';
 import { resetBody, eyePos, rayWalls, traceRay, makeWeapon, applyDamage, killEnt, hitSpheres, losBlocked } from './combat.js';
 import { inAnyOpen, colQuery, dropPosition, groundAt, sameFloor } from './map.js';
 import { sfx } from './audio.js';
@@ -117,6 +117,7 @@ export function coneFlash(ent, dur=1.8){
 
 // ---------- 侦查 ----------
 export function revealArea(point, r, dur, team){
+  targetRing(point,r,680,team==='ally'?0x49e8ff:0xff5275);
   let any = false;
   for(const e of G.ents){
     if(!e.alive || e.team === team) continue;
@@ -394,6 +395,7 @@ function gateAbility(ent, key){
 }
 
 function finishAbility(ent, key, slot, used){
+  if(used)castFX(ent,slot.def,AGENTS[ent.agent].color);
   if(key==='x'){
     if(used) ent.ult = 0;
     return used;
@@ -541,8 +543,9 @@ export function performAbility(ent, key, slot, def, opts={}){
     case 'vectorGravity': case 'vectorLift': {
       const lift=def.type==='vectorLift', radius=lift?7:4.5;
       const pos=aimPoint(ent,lift?36:26);
-      targetRing(pos,radius,lift?2800:1900,0x25e6bc,ent);
+      targetRing(pos,radius,lift?650:250,0x25e6bc,ent);
       schedule(lift?.65:.25,()=>{
+        gravityFX(pos,radius,lift);
         for(const enemy of G.ents){
           if(!enemy.alive || enemy.team===ent.team || isDebuffImmune(enemy,G.now))continue;
           if(!sameFloor(enemy.pos,pos) || dist2d(enemy.pos,pos)>radius || losBlocked(pos.clone().setY(pos.y+1),eyePos(enemy)))continue;
@@ -591,7 +594,7 @@ export function performAbility(ent, key, slot, def, opts={}){
       // bot / 非玩家：直接瞄点投放
       const p = aimPoint(ent, 60);
       targetRing(p, 4.5, 1200, 0xff4655, ent);
-      schedule(1.1, ()=>{ if(G.match?.phase==='live'||G.match?.phase==='planted') spawnSmoke(p, 4.5, 19); }, 'smoke');
+      schedule(1.1, ()=>{ if(G.match?.phase==='live'||G.match?.phase==='planted') spawnSmoke(p, 4.5, 19,AGENTS[ent.agent].color); }, 'smoke');
 
       sfx.ability();
       break;
@@ -752,11 +755,11 @@ export function performAbility(ent, key, slot, def, opts={}){
       if(!deployed?.active && ent.resources.fuel<10){used=false;break;}
       if(deployed){
         deployed.active = !deployed.active; setViperEmitter(ent,'cloud',deployed.active); used=false;
-        if(deployed.active){ deployed.smoke=spawnSmoke(deployed.pos,3.8,90); deployed.zone=spawnZone('toxic',deployed.pos,3.4,90,8,ent); }
+        if(deployed.active){ deployed.smoke=spawnSmoke(deployed.pos,3.8,90,0x73ee64); deployed.zone=spawnZone('toxic',deployed.pos,3.4,90,8,ent); }
         else { if(deployed.smoke) deployed.smoke.until=G.now; if(deployed.zone) deployed.zone.until=G.now; }
       } else {
         const p = opts.point || aimPoint(ent, 40);
-        ent.abilityState.toxicSmoke = { pos:p, active:true, smoke:spawnSmoke(p,3.8,90), zone:spawnZone('toxic',p,3.4,90,8,ent) };
+        ent.abilityState.toxicSmoke = { pos:p, active:true, smoke:spawnSmoke(p,3.8,90,0x73ee64), zone:spawnZone('toxic',p,3.4,90,8,ent) };
         setViperEmitter(ent,'cloud',true);
       }
       break;
@@ -768,19 +771,19 @@ export function performAbility(ent, key, slot, def, opts={}){
       if(!deployed?.active && ent.resources.fuel<10){used=false;break;}
       if(deployed){
         deployed.active=!deployed.active; setViperEmitter(ent,'screen',deployed.active); used=false;
-        if(deployed.active) deployed.smokes=deployed.points.map(p=>spawnSmoke(p,2.4,90));
+        if(deployed.active) deployed.smokes=deployed.points.map(p=>spawnSmoke(p,2.4,90,0x73ee64));
         else for(const smoke of deployed.smokes||[]) smoke.until=G.now;
       } else {
         const dir = dirFromYawPitch(ent.yaw, 0), points=[];
         for(let i=0;i<10;i++) points.push(groundAt(ent.pos.x+dir.x*(4+i*3),ent.pos.z+dir.z*(4+i*3),ent.pos.y+.3));
-        ent.abilityState.toxicWall={ points, active:true, smokes:points.map(p=>spawnSmoke(p,2.4,90)) };
+        ent.abilityState.toxicWall={ points, active:true, smokes:points.map(p=>spawnSmoke(p,2.4,90,0x73ee64)) };
         setViperEmitter(ent,'screen',true);
       }
       break;
     }
     case 'toxicDome': {
       const p = aimPoint(ent, 45);
-      spawnSmoke(p, 9, 26);
+      spawnSmoke(p, 9, 26,0x73ee64);
       spawnZone('toxic', p, 8.5, 26, 6, ent);
       sfx.ultReady();
       break;
@@ -878,7 +881,7 @@ export function performAbility(ent, key, slot, def, opts={}){
     // ---- Neon ----
     case 'neonFastLane': {
       const dir=dirFromYawPitch(ent.yaw,0),side=V3(-dir.z,0,dir.x);
-      for(let i=1;i<=8;i++) for(const s of [-1,1]){const p=groundAt(ent.pos.x+dir.x*i*2.5+side.x*s*2.2,ent.pos.z+dir.z*i*2.5+side.z*s*2.2,ent.pos.y+.3);spawnSmoke(p,1.15,6);}
+      for(let i=1;i<=8;i++) for(const s of [-1,1]){const p=groundAt(ent.pos.x+dir.x*i*2.5+side.x*s*2.2,ent.pos.z+dir.z*i*2.5+side.z*s*2.2,ent.pos.y+.3);spawnSmoke(p,1.15,6,0x398bff);}
       break;
     }
     case 'neonRelayBolt': throwProj(ent,'relay',opts.alt?7:24,opts.alt?2.2:3); sfx.ability(); break;
@@ -897,7 +900,7 @@ export function performAbility(ent, key, slot, def, opts={}){
       const cove=ent.abilityState.harborCove;
       if(cove && G.now>=cove.smoke.until){used=false;break;}
       if(cove&&!cove.shielded){cove.shielded=true;cove.utility=registerUtility(G.utilities,{type:'cove-shield',team:ent.team,ownerId:ent.id,hp:500,pos:cove.pos,radius:3.8,until:G.now+12,blocksBullets:true});used=false;break;}
-      if(cove){used=false;break;} const p=aimPoint(ent,30); ent.abilityState.harborCove={pos:p,smoke:spawnSmoke(p,3.8,15),shielded:false}; break;
+      if(cove){used=false;break;} const p=aimPoint(ent,30); ent.abilityState.harborCove={pos:p,smoke:spawnSmoke(p,3.8,15,0x3aeed9),shielded:false}; break;
     }
     case 'harborReckoning': coneDaze(ent,32,.65,3); for(const e of G.ents)if(e.team!==ent.team&&e.alive&&dist2d(e.pos,ent.pos)<32)e.flashUntil=G.now+2; break;
     // ---- Fade ----
@@ -945,7 +948,7 @@ export function performAbility(ent, key, slot, def, opts={}){
       const p=dropPosition(star.pos);
       if(def.type==='astraGravity'){spawnZone('slow',p,5,4,0,ent);for(const e of G.ents)if(e.team!==ent.team&&e.alive&&dist2d(e.pos,p)<5)e.abilityState.tether={pos:p,until:G.now+4,pull:true};}
       else if(def.type==='astraNova')schedule(.8,()=>{for(const e of G.ents)if(e.team!==ent.team&&e.alive&&dist2d(e.pos,p)<5){e.dazeUntil=G.now+3;e.slowUntil=G.now+3;}},'nova-pulse');
-      else spawnSmoke(p,4.5,14.25);
+      else spawnSmoke(p,4.5,14.25,0xa071ed);
       break;
     }
     case 'astraDivide': {const dir=dirFromYawPitch(ent.yaw,0),p=groundAt(ent.pos.x+dir.x*8,ent.pos.z+dir.z*8,ent.pos.y+.3);spawnWall(p,ent.yaw,21);sfx.ultReady();break;}
@@ -953,7 +956,7 @@ export function performAbility(ent, key, slot, def, opts={}){
     case 'clovePickMeUp':
       if(G.now>(ent.abilityState.pickMeUpUntil||0)){used=false;sfx.deny();break;}ent.hp=Math.min(100,ent.hp+50);ent.stimUntil=G.now+8;break;
     case 'cloveMeddle': throwProj(ent,'meddle',opts.alt?7:22,opts.alt?2.2:3);sfx.ability();break;
-    case 'cloveRuse': {const p=aimPoint(ent,45);spawnSmoke(p,4.5,13.5);break;}
+    case 'cloveRuse': {const p=aimPoint(ent,45);spawnSmoke(p,4.5,13.5,0xd78dff);break;}
     case 'cloveRevive':
       if(ent.alive || !ent.abilityState.cloveReviveUntil || !activateCloveRevive(ent,G.now)){used=false;break;}
       ent.abilityState.cloveProveUntil=G.now+12;
@@ -973,7 +976,7 @@ export function performAbility(ent, key, slot, def, opts={}){
       const p=aimPoint(ent,22);if(opts.alt){for(const e of G.ents)if(e.alive&&e.team===ent.team&&dist2d(e.pos,p)<5)e.hp=Math.min(100,e.hp+35);}else for(const e of G.ents)if(e.alive&&e.team!==ent.team&&dist2d(e.pos,p)<5&&!isDebuffImmune(e,G.now)){e.dazeUntil=G.now+3;e.slowUntil=G.now+3;}break;
     }
     case 'miksHarmonize': {const hit=traceRay(eyePos(ent),dirFromYawPitch(ent.yaw,ent.pitch),14,ent);harmonizePair(ent,hit.ent?.team===ent.team?hit.ent:ent,G.now);sfx.ability();break;}
-    case 'miksWaveform': {if(ent.isPlayer){G.hooks.openSmokeMap?.(ent,key);used=false;}else{const p=aimPoint(ent,50);spawnSmoke(p,4.5,15);}break;}
+    case 'miksWaveform': {if(ent.isPlayer){G.hooks.openSmokeMap?.(ent,key);used=false;}else{const p=aimPoint(ent,50);spawnSmoke(p,4.5,15,0x64eddd);}break;}
     case 'miksBassquake': {const look=dirFromYawPitch(ent.yaw,0);for(const e of G.ents){if(!e.alive||e.team===ent.team)continue;const to=V3(e.pos.x-ent.pos.x,0,e.pos.z-ent.pos.z),d=to.length();if(d<28&&look.dot(to.normalize())>.55&&!isDebuffImmune(e,G.now)){e.slowUntil=G.now+5;e.dazeUntil=G.now+2;e.vel.addScaledVector(to,8);}}break;}
     // ---- Tejo ----
     case 'tejoDrone': spawnControlledScout(ent,'tejo',8,7);break;
@@ -1043,7 +1046,7 @@ export function botCast(bot, key, point, target){
     case 'smokeSky': case 'smokeProj': {
       const p = dropPosition(point);
       targetRing(p, 4.2, 1200);
-      schedule(1.1, ()=>{ const phn=G.match?.phase; if(phn==='live'||phn==='planted') spawnSmoke(p, 4.2, 16); }, 'bot-smoke');
+      schedule(1.1, ()=>{ const phn=G.match?.phase; if(phn==='live'||phn==='planted') spawnSmoke(p, 4.2, 16,AGENTS[bot.agent].color); }, 'bot-smoke');
       break;
     }
     case 'molly': case 'shock': {
@@ -1138,7 +1141,7 @@ export function botCast(bot, key, point, target){
       break;
     case 'toxicDome': {
       const p = dropPosition(point);
-      spawnSmoke(p, 9, 26);
+      spawnSmoke(p, 9, 26,0x73ee64);
       spawnZone('toxic', p, 8.5, 26, 6, bot);
       break;
     }
@@ -1379,6 +1382,7 @@ export function tickHealAndZones(dt){
   for(const e of G.ents){
     if(!e.alive || e.channel==='downed') continue;
     if(e.healQueue > 0){
+      if(e.hp<100)healingFX(e);
       const amt = Math.min(e.healQueue, 15*dt);
       e.healQueue -= amt;
       e.hp = Math.min(100, e.hp + amt);
@@ -1392,7 +1396,7 @@ export function tickHealAndZones(dt){
       if(z.dps > 0){
         if(z.owner && z.owner.team === e.team){
           // 火热双手：Phoenix站在自己的火圈里持续回血
-          if(z.healOwner && z.owner === e) e.hp = Math.min(100, e.hp + 13*dt);
+          if(z.healOwner && z.owner === e && e.hp<100){healingFX(e);e.hp=Math.min(100,e.hp+13*dt);}
           continue;
         }
         e._zoneDmg = (e._zoneDmg||0) + z.dps*dt;
