@@ -31,6 +31,8 @@ try{
       document.querySelector('#buyClose').click();
       for(const k of ['c','q','e','x']){
         startRound();
+        // 固定靶场，防止随机阵容的压制和击杀干扰按键检查。
+        for(const e of G.ents)if(e.ai)e.ai.nextThink=60;
         G.match.tPhase=G.now;step(20);
         const slot=p.ab[k],type=slot.def.type;
         const mate=G.ents.find(e=>e.team===p.team&&e!==p);
@@ -50,15 +52,21 @@ try{
         if(G.menuOpen){
           const map=document.querySelector('#smokeMapCanvas'),r=map.getBoundingClientRect();
           map.dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width*(.5+p.pos.x/world),clientY:r.top+r.height*(.5+p.pos.z/world)}));
+          if(type==='tejoSalvo' && G.menuOpen)key('Enter');
           if(G.menuOpen)key('Escape');
         }
-        if(G.castMode||G.smokeMode){step(20);G.mouse.lmb=true;}
+        if(G.castMode||G.smokeMode){
+          step(20);
+          if(type==='heal')G.mouse.rmb=true;
+          else G.mouse.lmb=true;
+          if(type==='shock'||type==='recon'){step(280,false);G.mouse.lmb=false;}
+        }
         step(75);
         const valid=k==='x'?p.ult===0:
           type==='chamberHeadhunter'?p.slot==='hunter':
           type==='neonHighGear'?p.abilityState.neonSprinting:
           type==='skyeRegrowth'?mate.hp>45:slot.n===slot.def.max-1;
-        if(!valid || G.menuOpen || G.castMode || G.smokeMode)failures.push(type);
+        if(!valid || G.menuOpen || G.castMode || G.smokeMode)failures.push({type,remaining:slot.n,mode:G.castMode?.def.type,alive:p.alive,phase:G.match.phase});
         if(G.controlMode){G.mouse.rmb=true;step(50);}
       }
       G.hooks.resetMatch('agent');

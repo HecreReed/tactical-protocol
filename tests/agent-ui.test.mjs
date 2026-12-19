@@ -1,3 +1,4 @@
+import { LAUNCH } from '../src/flight.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -11,7 +12,8 @@ test('every ability declares a bot intent and a runtime handler', async () => {
   const intents=new Set(['entry','cover','control','damage','escape','heal','info','setup','weapon','ultimate']);
   for(const [id,agent] of Object.entries(AGENTS)) for(const ability of Object.values(agent.ab)){
     assert.equal(intents.has(ability.intent),true,`${id}:${ability.name} intent`);
-    assert.match(runtime,new RegExp(`case ['\"]${ability.type}['\"]`),`${id}:${ability.type}`);
+    const handler=LAUNCH[ability.type]?.[0]??ability.type;
+    assert.match(runtime,new RegExp(`case ['\"]${handler}['\"]`),`${id}:${ability.type}`);
   }
 });
 

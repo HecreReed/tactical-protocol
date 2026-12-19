@@ -27,7 +27,7 @@ export const G = {
   keys: {},
   mouse: { lmb: false, rmb: false },
   settings: Object.assign({
-    sensMul: .65, adsMul: 1, fov: 71, volume: 0.5,
+    calm:true, darkFlash:true, sensMul: .65, adsMul: 1, fov: 71, volume: 0.5,
     shadows: 'high',      // off | low | high
     quality: 'high',      // low | high
     diff: 0.8,

@@ -1,3 +1,4 @@
+import {canClovePostDeathCast} from './agentMechanics.js';
 import { commandSource, orders } from './radio.js';
 import { G, saveSettings } from './state.js';
 import { WEAPONS, AGENTS, SKINS, DIFFICULTIES, L_ARMOR_COST, H_ARMOR_COST } from './config.js';
@@ -8,7 +9,7 @@ import { curWeapon, eyePos, losBlocked } from './combat.js';
 import { DEFUSE_SECONDS, PLANT_SECONDS } from './objective.js';
 import { scheduleAbilityEvent } from './abilityCore.js';
 import { weaponRefund, armorRefund, tryBuyWeapon, tryBuyArmor, trySellWeapon, trySellArmor, sideOf } from './game.js';
-import { buyAbility, sellAbility, canRecast } from './abilities.js';
+import { confirmTargets,buyAbility, sellAbility, canRecast } from './abilities.js';
 import { spawnSmoke, targetRing } from './effects.js';
 import { abilityIcon } from './icons.js';
 import { sfx, setVolume } from './audio.js';
@@ -129,6 +130,7 @@ function updateOverlays(p){
   }
   const flash = clamp(((p?.flashUntil||0)-G.now)/1.2,0,1);
   const daze = clamp((p?.dazeUntil||0)-G.now,0,1);
+  els.flashOverlay.style.background=G.settings.darkFlash?'#14202c':'#fff';
   els.flashOverlay.style.opacity = p?.alive ? Math.max(.96*flash*flash,.38*daze) : 0;
   if(G.now>=bannerUntil) els.banner.classList.add('hidden');
   if(G.now>=messageUntil) els.helpTip.classList.add('hidden');
@@ -139,8 +141,9 @@ const sMap = { open:false, ent:null, key:null };
 function openSmokeMap(ent, key, mode='smoke'){
   if(sMap.open) return;
   G.hooks.releaseInput?.();
+  sMap.points=[];
   sMap.open = true; sMap.ent = ent; sMap.key = key; sMap.mode = mode;
-  els.smokeMap.querySelector('h2').textContent = mode==='tp' ? '🌑 从影而袭 — 点击地图传送' : '🛰️ 空降烟幕 — 战术地图';
+  els.smokeMap.querySelector('h2').textContent=({tp:'传送落点',orbital:'轨道打击',tejoSalvo:'双点轰击',cloveRuse:'远程布烟'})[mode]||'战术布烟';
   els.smokeMap.classList.remove('hidden');
   G.menuOpen = true;
   document.exitPointerLock?.();
@@ -154,13 +157,28 @@ function closeSmokeMap(relock=true){
   if(relock) G.hooks.requestLock?.();
   else if(G.player && !G.locked) G.hooks.pause?.();
 }
+function mapCasterReady(){
+  const p=sMap.ent;
+  return p && (p.alive||canClovePostDeathCast(p,sMap.mode,G.now)) && G.now>=p.suppressedUntil;
+}
 function smokeMapKey(code){
   if(!sMap.open) return false;
+  if(code==='Enter' && sMap.mode==='tejoSalvo' && sMap.points.length){
+    if(mapCasterReady())confirmTargets(sMap.ent,sMap.key,sMap.points);
+    closeSmokeMap();return true;
+  }
   if(['KeyE','Escape','KeyC','KeyQ','KeyX','Digit1','Digit2','Digit3'].includes(code)){
     closeSmokeMap();
     return true;
   }
   return false;
+}
+function drawCover(g,s,x,y,k){
+  if(s.axis){
+    const u=s.r*k*s.axis.x,v=s.r*k*s.axis.z;
+    g.save();g.strokeStyle='#74e5fa';g.lineWidth=2;
+    g.beginPath();g.moveTo(x-u,y-v);g.lineTo(x+u,y+v);g.stroke();g.restore();
+  }else{g.beginPath();g.arc(x,y,s.r*k,0,7);g.fill();}
 }
 function drawSmokeMap(){
   const c = els.smokeMapCanvas, g = c.getContext('2d');
@@ -169,7 +187,7 @@ function drawSmokeMap(){
   g.drawImage(mmStatic, 0,0,230,230, 0,0,460,460);
   // 已存在的烟雾
   g.fillStyle = 'rgba(220,226,234,.45)';
-  for(const s of G.smokes){ g.beginPath(); g.arc((s.pos.x+off)*k,(s.pos.z+off)*k, s.r*k, 0, 7); g.fill(); }
+  for(const s of G.smokes)drawCover(g,s,(s.pos.x+off)*k,(s.pos.z+off)*k,k);
   const p = sMap.ent;
   if(p){
     // 队友位置
@@ -186,7 +204,14 @@ function drawSmokeMap(){
     g.beginPath(); g.moveTo(0,-9); g.lineTo(6,7); g.lineTo(-6,7); g.closePath(); g.fill();
     g.restore();
   }
-  if(sMap.mode==='tp'){
+  if(sMap.mode==='tejoSalvo'){
+    for(const pt of sMap.points){
+      g.strokeStyle='#ffab6d';g.lineWidth=2;g.beginPath();g.arc((pt.x+off)*k,(pt.z+off)*k,4*k,0,7);g.stroke();
+    }
+    els.smokeMapInfo.textContent=sMap.points.length?'点击第二处发射 · Enter 单点发射 · Esc 取消':'点击第一处落点 · Esc 取消';
+  }else if(sMap.mode==='orbital'){
+    els.smokeMapInfo.textContent='左键确认打击位置 · Esc 取消';
+  }else if(sMap.mode==='tp'){
     els.smokeMapInfo.textContent = '点击地图任意位置传送 · X / 右键 / Esc 取消';
   } else {
     const n = p ? p.ab[sMap.key].n : 0;
@@ -197,9 +222,9 @@ function smokeMapClick(e){
   if(!sMap.open) return;
   const ent = sMap.ent;
   const ph = G.match?.phase;
-  if(!ent?.alive || G.now<ent.suppressedUntil || (ph!=='live' && ph!=='planted')){ closeSmokeMap(false); return; }
+  if(!mapCasterReady() || (ph!=='live' && ph!=='planted')){ closeSmokeMap(false); return; }
   const slot = ent.ab[sMap.key];
-  if(sMap.mode!=='tp' && slot.n <= 0){ closeSmokeMap(); return; }
+  if(sMap.key!=='x' && slot.n <= 0){ closeSmokeMap(); return; }
   const rect = els.smokeMapCanvas.getBoundingClientRect();
   const k = 460/WORLD, off = WORLD/2;
   const wx = (e.clientX - rect.left) * (460/rect.width) / k - off;
@@ -218,6 +243,12 @@ function smokeMapClick(e){
     G.hooks.hudMsg?.('暗影降临！');
     closeSmokeMap();
     return;
+  }
+  if(sMap.mode!=='smoke'){
+    sMap.points.push(groundAt(wx,wz,3.25));
+    if(sMap.mode==='tejoSalvo' && sMap.points.length===1){drawSmokeMap();return;}
+    confirmTargets(ent,sMap.key,sMap.points);
+    closeSmokeMap();return;
   }
   slot.n--;
   if(slot.def.cd && !ent.abCd.e)ent.abCd.e=G.now+slot.def.cd;
@@ -239,7 +270,7 @@ function buildSettings(){
   }
   $('setInk').value=s.ink;
   $('setInk').oninput=()=>s.ink=$('setInk').value;
-  for(const [id,key] of [['setDot','dot'],['setDynamic','dynamic']]){
+  for(const [id,key] of [['setDot','dot'],['setDynamic','dynamic'],['setCalm','calm'],['setDarkFlash','darkFlash']]){
     $(id).checked=s[key];
     $(id).onchange=()=>s[key]=$(id).checked;
   }
@@ -714,7 +745,7 @@ function drawMinimap(){
   }
   for(const s of G.smokes){
     const [x,y]=P(s.pos);
-    g.fillStyle='#d3e3f074';g.beginPath();g.arc(x,y,s.r*k,0,7);g.fill();
+    g.fillStyle='#d3e3f074';drawCover(g,s,x,y,k);
   }
   // spike
   if(m && (m.spike.state==='planted' || m.spike.state==='dropped')){
@@ -738,7 +769,7 @@ function drawMinimap(){
     }
   }
   // player wedge
-  const p=G.player?.alive?G.player:!G.observer&&G.spectatingEnt;
+  const p=G.player?.alive?G.player:!G.observer&&G.observerTarget;
   if(p?.alive){
     const [x,y] = P(p.pos);
     g.save();
@@ -787,6 +818,14 @@ export function updateHUD(){
   const m = G.match, p = G.player;
   if(!m) return;
 
+  const cm=G.castMode,draw=cm && ['recon','shock'].includes(cm.def.type);
+  const meter=$('drawMeter');
+  meter.classList.toggle('hidden',!draw);
+  if(draw){
+    const line='蓄力 '+Math.round(cm.charge*100)+'% · 反弹 '+cm.bounces+' 次';
+    if(meter.firstChild.textContent!==line)meter.firstChild.textContent=line;
+    meter.lastChild.value=cm.charge;
+  }
   const radio=commandSource();
   if(!radio && G.radioOpen)G.hooks.radio(false);
   $('radioHint').classList.toggle('hidden',!radio || G.radioOpen);
@@ -801,6 +840,7 @@ export function updateHUD(){
     if(G.camera){
       const {x:ex,y:ey,z:ez}=G.camera.position;
       for(const s of G.smokes){
+        if(s.axis)continue;
         const dx = ex-s.pos.x, dy = ey-s.pos.y, dz = ez-s.pos.z;
         if(dx*dx+dy*dy+dz*dz < s.r*s.r){ inSmoke = true; break; }
       }
@@ -814,7 +854,7 @@ export function updateHUD(){
   // Close the tactical targeter on death or round end.
   if(sMap.open){
     const ph = m.phase;
-    if(!sMap.ent?.alive || G.now<sMap.ent.suppressedUntil || (ph!=='live' && ph!=='planted')) closeSmokeMap(false);
+    if(!mapCasterReady() || (ph!=='live' && ph!=='planted')) closeSmokeMap(false);
     else drawSmokeMap();
   }
 
@@ -842,11 +882,11 @@ export function updateHUD(){
   els.spikeTag.textContent = objective;
   els.spikeTag.classList.toggle('hidden', !objective);
   els.spikeTag.classList.toggle('carried', sp.state==='carried');
-  const watching=p && !p.alive && radio && G.spectatingEnt?.alive;
+  const watching=p && !p.alive && radio && G.observerTarget?.alive;
   $('observerName').classList.toggle('hidden',!watching && !(G.observer && G.observerTarget));
   $('observerName').classList.toggle('fallen',!!watching);
   if(watching){
-    const label='观战 '+G.spectatingEnt.name+' · 空格切换 · Z 指挥';
+    const label='观战 '+G.observerTarget.name+' · 空格换人 · V 视角 · Z 指挥';
     if($('observerName').textContent!==label)$('observerName').textContent=label;
   }
   if(G.observer && G.observerTarget){

@@ -65,8 +65,8 @@ try{
     const attackStates=new Set(),defenseStates=new Set();
     const history=[];
     const motion=new Map(),failures=[],failureDetails=[];
-    let planted=false,elapsed=0;
-    for(let sample=0;sample<100;sample++){
+    let planted=false,elapsed=0,samples=100;
+    for(let sample=0;sample<samples;sample++){
       state=JSON.parse(await page.evaluate(async render=>{
         const {G}=await import('tactical-protocol');
         G.paused=false;window.advanceTime(500,render);G.paused=true;
@@ -74,10 +74,14 @@ try{
       },sample%10===0));
       elapsed+=.5;
       if(sample%2===0)history.push(state);
+      // 晚下包也保留 6 秒回防观察时间，覆盖集合和转点。
+      if(!planted && state.spike?.state==='planted'){
+        planted=true;
+        samples=Math.max(samples,sample+13);
+      }
       for(const ent of state.entities){
         if(!ent.ai)continue;
         (ent.team==='ally'?attackStates:defenseStates).add(ent.ai.state);
-        if(state.spike?.state==='planted')planted=true;
         if(!ent.ai.goal)continue;
         const horizontal=Math.hypot(ent.x-ent.ai.goal.x,ent.z-ent.ai.goal.z);
         // 快照只保留一位小数，按分米比较，避免 3.6 - 2.8 被判作超过 0.8 米。

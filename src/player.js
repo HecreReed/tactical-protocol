@@ -1,3 +1,5 @@
+import { LAUNCH,isBolt,makeProjectile,stepFlight } from './flight.js';
+import { damping, FollowView, selectTarget } from './viewMotion.js';
 import {commandSource} from './radio.js';
 import {viewEquipment} from './models.js';
 import * as THREE from 'three';
@@ -5,7 +7,7 @@ import { G, sens } from './state.js';
 import { V3, clamp, dirFromYawPitch, gauss, deg, lerp } from './utils.js';
 import { SKINS, AGENTS, reloadSeconds } from './config.js';
 import { curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyeH, eyePos, traceRay, applyDamage, rayWalls } from './combat.js';
-import { useAbility, startCast, confirmCast, cancelCast, steerControlledUnit, THROW_PARAMS, aimPoint, smokePoint, AIM_RANGE } from './abilities.js';
+import { useAbility, startCast, confirmCast, cancelCast, steerControlledUnit, castHint, aimPoint, smokePoint, AIM_RANGE } from './abilities.js';
 import { groundAt } from "./map.js";
 import { tracer, spawnSmoke, removeMesh } from './effects.js';
 import { sfx } from './audio.js';
@@ -17,7 +19,6 @@ const P = {
   equipUntil: 0,
   lastMelee: 0,
   spectateIdx: 0,
-  camShake: 0,
 };
 export const playerView = P;
 
@@ -26,6 +27,7 @@ let vmGroup = null, vmGun = null;
 let cursor = null;
 export function releaseInput(keepLook=false){
   cursor = null;
+  if(G.castMode){delete G.castMode.chargeFrom;G.castMode.primary=G.castMode.secondary=false;G.castMode.charge=0;}
   G.keys = {};
   G.hooks.radio?.(false);
   if(!keepLook) G.freeLook = false;
@@ -46,11 +48,12 @@ export function initPlayerInput(){
     if(vmGun)removeMesh(vmGun);
     vmGroup=vmGun=castRing=castArc=null;
     P.spectateIdx=P.bobT=P.lastMelee=0;
-    obsTarget=null;obsFP=false;obsPos.set(0,6,0);obsYaw=0;obsPitch=-.25;
+    follow.reset();obsFP=false;fallenFP=true;eyeY=null;
     G.hooks.resetAim();
   };
   G.hooks.resetAim = ()=>{
-    P.recoilPitch=P.recoilYaw=P.bloom=P.vmKick=P.equipUntil=0;
+    P.recoilPitch=P.recoilYaw=P.bloom=P.vmKick=P.equipUntil=P.spectateIdx=0;
+    follow.reset();eyeY=null;G.spectatingEnt=G.observerTarget=null;
   };
   const blocked = ()=> !G.match || G.match.phase==='over' || G.paused || G.buyOpen || G.menuOpen;
   // 锁定时逐事件读取原始位移，避免高速转身时重放上一帧的输入。
@@ -79,6 +82,12 @@ export function initPlayerInput(){
     if(e.button===2 && !G.castMode && !G.smokeMode && !G.controlMode){
       const wd = curWeapon(G.player).def;
       if(wd.ads?.scope) G.player.scopeToggle = !G.player.scopeToggle;
+    }
+    if(G.castMode && (e.button===0||e.button===2)){
+      const cm=G.castMode;
+      if(e.button===0 && isBolt(cm.def.type))cm.chargeFrom??=G.now;
+      else if(e.button===0)cm.primary=true;
+      else cm.secondary=true;
     }
     if(e.button===0) G.mouse.lmb = true;
     if(e.button===2) G.mouse.rmb = true;
@@ -119,6 +128,7 @@ export function initPlayerInput(){
     if(!p || p.channel==='downed')return;
     if(!p.alive){
       if(e.code==='Space'){e.preventDefault();P.spectateIdx++;return;}
+      if(e.code==='KeyV'){toggleObserverView();return;}
       if(p.agent!=='clove' || !['KeyE','KeyX'].includes(e.code))return;
       G.hooks.radio?.(false);
     }
@@ -178,7 +188,7 @@ function ensureCastRing(){
   G.scene.add(castRing);
   return castRing;
 }
-const ARC_N = 48;
+const ARC_N = 74;
 let castArc = null;
 function ensureCastArc(){
   if(castArc) return castArc;
@@ -192,34 +202,26 @@ function ensureCastArc(){
   return castArc;
 }
 function hideCastArc(){ if(castArc) castArc.visible = false; }
-function updateCastArc(p, cm, alt=false){
-  const prm = THROW_PARAMS[cm.def.type];
-  if(!prm){ hideCastArc(); return; }
-  const arc = ensureCastArc();
-  const speed = alt ? 7 : prm[0], up = alt ? 2.2 : prm[1];
-  const dir = dirFromYawPitch(p.yaw, p.pitch);
-  const pos = eyePos(p).addScaledVector(dir, .6);
-  const vel = dir.clone().multiplyScalar(speed).add(V3(0, up, 0));
-  const a = arc.geometry.attributes.position.array;
-  const DT = .05;
-  let n = 0;
-  for(let i=0;i<ARC_N;i++){
-    a[i*3]=pos.x; a[i*3+1]=pos.y; a[i*3+2]=pos.z;
-    n = i+1;
-    vel.y -= 11*DT;
-    const step = vel.length()*DT;
-    const d = vel.clone().normalize();
-    if(rayWalls(pos, d, step + .1) <= step){ break; }
-    pos.addScaledVector(d, step);
-    if(pos.y <= .15) break;
+function updateCastArc(p,cm){
+  const arc=ensureCastArc(),flight=makeProjectile(p,cm.def.type,cm);
+  const points=arc.geometry.attributes.position;
+  let count=0;
+  for(;count<ARC_N;){
+    points.setXYZ(count++,flight.pos.x,flight.pos.y,flight.pos.z);
+    if(stepFlight(flight,.05))break;
   }
-  for(let i=n;i<ARC_N;i++){ a[i*3]=pos.x; a[i*3+1]=pos.y; a[i*3+2]=pos.z; }
-  arc.geometry.attributes.position.needsUpdate = true;
-  arc.visible = true;
+  arc.geometry.setDrawRange(0,count);
+  points.needsUpdate=true;
+  arc.material.color.setHex(cm.def.type==='shock'?0xffb54c:0x65ffdf);
+  arc.visible=true;
 }
 function hideCastRing(){ if(castRing) castRing.visible = false; hideCastArc(); }
 function updateCastRing(p, cm){
-  if(cm.kind !== 'aim'){ hideCastRing(); updateCastArc(p, cm, false); return; }
+  if(cm.kind==='throw'){
+    if(castRing)castRing.visible=false;
+    updateCastArc(p,cm);return;
+  }
+  if(cm.def.type==='heal'){hideCastRing();return;}
   hideCastArc();
   const ring = ensureCastRing();
   const t = cm.def.type;
@@ -246,7 +248,9 @@ function updateCastRing(p, cm){
       pt = V3(p.pos.x+hx*6, 0, p.pos.z+hz*6); r = 1.6; break;
     default: pt = ground(AIM_RANGE[t]||25); break;
   }
-  ring.scale.setScalar(r);
+  const barrier=t==='wall'||t==='deadlockBarrier';
+  ring.rotation.set(-Math.PI/2,0,barrier?p.yaw+cm.rotation:0,'YXZ');
+  ring.scale.set(r,barrier?.32:r,1);
   if(!AIM_RANGE[t] || t==='deadlockBarrier')pt=groundAt(pt.x,pt.z,p.pos.y+.35);
   ring.position.copy(pt).y+=.1;
   ring.visible = true;
@@ -299,7 +303,9 @@ export function buildViewModel(){
   });
   skinMats = { body: dark, accent };
   const mode=G.castMode?.ent===p?'cast':p.rocketUlt>0?'launcher':w.def.cat==='melee'||p.knifeUlt>0?'blade':'gun';
-  viewEquipment(g,w,dark,accent,mode,AGENTS[p.agent].color);
+  const t=G.castMode?.def.type;
+  const hue=t==='shock'?0xffae45:t==='recon'?0x4df9ff:AGENTS[p.agent].color;
+  viewEquipment(g,w,dark,accent,mode,hue,LAUNCH[t]?.[0]||t);
   vmGun = g;
   vmGroup.add(g);
 }
@@ -308,7 +314,9 @@ export function buildViewModel(){
 export function updatePlayer(dt){
   const p = G.player;
   if(!p) return;
-  if(!p.alive){ hideCastRing(); spectate(dt); return; }
+  if(!p.alive){ hideCastRing(); eyeY=null; updateObserver(dt); return; }
+  G.observerTarget=G.spectatingEnt=null;
+  follow.reset();
   if(G.freeLook){
     const speed = dt * 2.3 * G.settings.sensMul;
     const axis = (a,b)=>(G.keys[a]?1:0)-(G.keys[b]?1:0);
@@ -316,10 +324,10 @@ export function updatePlayer(dt){
     p.pitch = clamp(p.pitch + speed * axis('ArrowUp','ArrowDown'), -1.55, 1.55);
   }
   if(steerControlledUnit(p,dt)){
+    eyeY=null;
     if(vmGroup)vmGroup.visible=false;
     hideCastRing();return;
   }
-  G.spectatingEnt = null;
   if(p.slot==='primary' && G.now<p.abilityState.primaryDisabledUntil) switchSlot(p,'secondary');
   const phase = G.match?.phase;
   const canMove = phase==='buy' || phase==='live' || phase==='planted' || phase==='end';
@@ -377,20 +385,25 @@ export function updatePlayer(dt){
   if(G.castMode && G.castMode.ent === p){
     const cm = G.castMode;
     const phOk = phase==='live' || phase==='planted';
-    if(!phOk || G.now > cm.until || !p.alive){
-      cancelCast(); hideCastRing();
-    } else {
-      updateCastRing(p, cm);
-      if((G.locked || G.freeLook) && G.mouse.lmb){
-        G.mouse.lmb = false;
+    if(!phOk || G.now > cm.until || !p.alive || G.now<p.suppressedUntil){
+      cancelCast();hideCastRing();
+    }else{
+      const type=cm.def.type,bolt=isBolt(type),active=G.locked||G.freeLook;
+      const left=active && (cm.primary||G.mouse.lmb),right=active && (cm.secondary||G.mouse.rmb);
+      cm.primary=cm.secondary=false;
+      if(bolt && left)cm.chargeFrom??=G.now;
+      if(cm.chargeFrom!=null)cm.charge=clamp((G.now-cm.chargeFrom)/.85,0,1);
+      if(right && (bolt||type==='wall'||type==='deadlockBarrier')){
+        if(bolt)cm.bounces=(cm.bounces+1)%3;
+        else cm.rotation=(cm.rotation+Math.PI/4)%Math.PI;
+        G.mouse.rmb=false;G.hooks.hudMsg?.(castHint(cm));
+      }else if(active && (bolt?cm.chargeFrom!=null && !G.mouse.lmb:left||right)){
+        G.mouse.lmb=G.mouse.rmb=false;
+        if(right && cm.kind!=='throw' && !['heal','miksPulse'].includes(type))cancelCast();
+        else{confirmCast(right);P.equipUntil=G.now+.24;}
         hideCastRing();
-        confirmCast(false); P.equipUntil=G.now+.24;
-      } else if((G.locked || G.freeLook) && G.mouse.rmb){
-        G.mouse.rmb = false;
-        hideCastRing();
-        if(cm.kind==='throw'||cm.def.type==='miksPulse'){ confirmCast(true); P.equipUntil=G.now+.24; }
-        else cancelCast();
       }
+      if(G.castMode)updateCastRing(p,cm);
     }
   } else hideCastRing();
 
@@ -446,7 +459,7 @@ export function updatePlayer(dt){
           vel: dir.clone().multiplyScalar(26).add(V3(0,.4,0)), born:G.now });
         sfx.shot('ult', 0);
         p.rocketUlt--;
-        P.vmKick = .14; P.camShake = 1;
+        P.vmKick = .14;
         G.mouse.lmb = false;
         if(p.rocketUlt<=0) buildViewModel();
       }
@@ -480,7 +493,6 @@ export function updatePlayer(dt){
   P.recoilYaw = approach(P.recoilYaw, 0, decay*5*rest);
   P.bloom = approach(P.bloom, 0, 6*rest);
   P.vmKick = approach(P.vmKick, 0, .5*dt);
-  P.camShake = approach(P.camShake, 0, 3*dt);
 
   // interact (plant/defuse)
   G.hooks.interactTick?.(p, dt);
@@ -555,7 +567,7 @@ function shootPlayer(p, w, fan){
   const spreadRad = deg(spread);
 
   // 后座偏移：前几发弹道贴合准星实际显示位置（所见即所得），之后按完整后座上跳
-  const vis = deg(P.recoilPitch*.01)*.5;   // 与相机视觉后座量一致
+  const vis = visualRecoil();   // 与相机视觉后座量一致
   const recScale = ads ? (adsDef.recoil ?? .7) : 1;
   const yawOff = onCross ? 0 : deg(P.recoilYaw*.01) * recScale;
   const pitchOff = onCross ? vis : deg(P.recoilPitch*.01) * recScale;
@@ -569,7 +581,6 @@ function shootPlayer(p, w, fan){
   P.recoilYaw += (Math.sin(w.shots*.9) + gauss()*.4) * rec.wander;
   P.bloom = Math.min(2.8, P.bloom + w.def.spread.bloom * (w.shots<=firstN ? .12 : .2));
   P.vmKick = Math.min(.12, P.vmKick + .035);
-  P.camShake = Math.min(1, P.camShake + .25);
 }
 
 function approach(v, target, amt){
@@ -577,13 +588,20 @@ function approach(v, target, amt){
   return Math.max(target, v-amt);
 }
 
+let eyeY=null;
+function visualRecoil(){return G.settings.calm?0:deg(P.recoilPitch*.01)*.5;}
+
 function updateCamera(p, dt){
   const cam = G.camera;
-  cam.position.set(p.pos.x, p.pos.y + eyeH(p), p.pos.z);
+  const height=p.pos.y+eyeH(p);
+  const calm=G.settings.calm;
+  eyeY=calm && eyeY!==null && Math.abs(height-eyeY)<.65 && p.grounded
+    ?lerp(eyeY,height,damping(18,dt)):height;
+  cam.position.set(p.pos.x,eyeY,p.pos.z);
   const hspd = Math.hypot(p.vel.x,p.vel.z);
   if(p.grounded && hspd>1) P.bobT += dt*hspd*1.7; 
   cam.rotation.order = 'YXZ';
-  const visRecoil = deg(P.recoilPitch*.01)*.5;
+  const visRecoil = visualRecoil();
   cam.rotation.y = p.yaw;                 // 不再叠加水平后座晃动，视角只随鼠标转动
   cam.rotation.x = p.pitch + visRecoil;
   cam.rotation.z = 0;
@@ -591,7 +609,7 @@ function updateCamera(p, dt){
   // FOV / ADS
   const w = curWeapon(p);
   const targetFov = p.ads && w.def.ads.fov ? w.def.ads.fov : G.settings.fov;
-  cam.fov = lerp(cam.fov, targetFov, Math.min(1, dt*14));
+  cam.fov = lerp(cam.fov,targetFov,damping(calm?10:16,dt));
   cam.updateProjectionMatrix();
 
   // view model
@@ -601,16 +619,16 @@ function updateCamera(p, dt){
       skinMats.accent.color.setHSL((G.now*.12)%1, .7, .6);
       skinMats.accent.emissive.setHSL((G.now*.12+.5)%1, .8, .3);
     }
-    const vm = w.def.vm;
+    const vm = G.castMode?{x:.18,y:-.154,z:-.345,rot:[0,0,0]}:w.def.vm;
     const scoped = p.ads && w.def.ads.scope;
     vmGroup.visible = !scoped;
     const tx = p.ads ? 0 : vm.x;
-    const ty = (p.ads ? -.12 : vm.y) + Math.sin(P.bobT)*0.004*(p.ads?0.2:1);
-    const tz = vm.z + P.vmKick;
+    const ty = (p.ads ? -.12 : vm.y) + (calm?0:Math.sin(P.bobT)*.004*(p.ads?.2:1));
+    const kick=P.vmKick*(calm?.38:1);
+    const tz = vm.z + kick;
     vmGroup.position.lerp(V3(tx,ty,tz), Math.min(1, dt*18));
     if(vmGun){
-      vmGun.rotation.x = vm.rot[0]*(p.ads?0:1) + P.vmKick*1.4;
-      if(vmGun.userData.orbit)vmGun.userData.orbit.rotation.y=G.now*2.5;
+      vmGun.rotation.x = vm.rot[0]*(p.ads?0:1) + kick*1.4;
       vmGun.rotation.z = vm.rot[2]*(p.ads?0:1);
       const rl = w.reloadEnd > G.now;
       vmGun.position.y = rl ? -0.12 - Math.sin((w.reloadEnd-G.now)*6)*.03 : 0;
@@ -619,104 +637,29 @@ function updateCamera(p, dt){
   }
 }
 
-function spectate(dt){
-  const allies = G.ents.filter(e=>e.team==='ally' && e.alive && !e.isPlayer && e.channel!=='downed');
-  const cam = G.camera;
-  if(allies.length){
-    const t = allies[P.spectateIdx % allies.length];
-    G.spectatingEnt = t;               // 隐藏被观战者自己的模型，防止挡镜头
-    cam.position.set(t.pos.x, t.pos.y + 1.55, t.pos.z);
-    cam.rotation.order = 'YXZ';
-    cam.rotation.y = t.yaw; cam.rotation.x = t.pitch; cam.rotation.z = 0;
-    if(vmGroup) vmGroup.visible = false;
-  } else {
-    G.spectatingEnt = null;
-    cam.position.set(0, 42, 12);
-    cam.rotation.order = 'YXZ';
-    cam.rotation.set(-1.25, 0, 0);
-    if(vmGroup) vmGroup.visible = false;
-  }
-  cam.fov = lerp(cam.fov, G.settings.fov, dt*10);
-  cam.updateProjectionMatrix();
+const follow=new FollowView();
+let obsFP=false,fallenFP=true;
+export function toggleObserverView(){
+  const first=G.observer?(obsFP=!obsFP):(fallenFP=!fallenFP);
+  G.hooks.hudMsg?.(first?'第一人称观战 · V 切换':'第三人称观战 · V 切换');
 }
 
-let obsTarget = null;
-let obsPos = new THREE.Vector3(0, 6, 0);
-let obsYaw = 0, obsPitch = -0.25;
-let obsFP = false;
-export function toggleObserverView(){
-  obsFP = !obsFP;
-  G.hooks.hudMsg?.(obsFP ? '第一人称观战（V 切回第三人称）' : '第三人称观战（V 切回第一人称）');
-}
 export function updateObserver(dt){
-  const cam = G.camera;
-  const alive = G.ents.filter(e=>e.alive);
-  // 按空格循环目标，或当前目标死亡时自动换
-  if(alive.length){
-    if(!obsTarget || !obsTarget.alive){
-      P.spectateIdx = 0;
-      obsTarget = alive[0];
-    }
-    const t = alive[P.spectateIdx % alive.length];
-    if(t !== obsTarget) obsTarget = t;
-    G.spectatingEnt = obsFP ? t : null;
-    G.observerTarget = t;
-    cam.rotation.order = 'YXZ';
-    if(obsFP){
-      // 第一人称：直接使用目标视角
-      obsPos.lerp(new THREE.Vector3(t.pos.x, t.pos.y + eyeH(t), t.pos.z), Math.min(1, dt*20));
-      cam.position.copy(obsPos);
-      let dy = t.yaw - obsYaw;
-      while(dy > Math.PI) dy -= Math.PI*2;
-      while(dy < -Math.PI) dy += Math.PI*2;
-      obsYaw += dy * Math.min(1, dt*14);
-      obsPitch += (t.pitch - obsPitch) * Math.min(1, dt*14);
-      cam.rotation.y = obsYaw;
-      cam.rotation.x = obsPitch;
-      cam.rotation.z = 0;
-    } else {
-      // 第三人称：目标身后上方，看向前方
-      const d = 3.2;
-      const tx = t.pos.x + Math.sin(t.yaw)*d;
-      const tz = t.pos.z + Math.cos(t.yaw)*d;
-      const ty = t.pos.y + 2.4;
-      const focus = new THREE.Vector3(t.pos.x,t.pos.y+1.45,t.pos.z);
-      const desired = new THREE.Vector3(tx,ty,tz);
-      const desiredRay = desired.clone().sub(focus);
-      const desiredLen = desiredRay.length();
-      if(desiredLen>.01){
-        desiredRay.divideScalar(desiredLen);
-        const hit=rayWalls(focus,desiredRay,desiredLen);
-        if(hit<desiredLen) desired.copy(focus).addScaledVector(desiredRay,Math.max(.3,hit-.22));
-      }
-      obsPos.lerp(desired, Math.min(1, dt*6));
-      const currentRay=obsPos.clone().sub(focus),currentLen=currentRay.length();
-      if(currentLen>.01){
-        currentRay.divideScalar(currentLen);
-        const hit=rayWalls(focus,currentRay,currentLen);
-        if(hit<currentLen)obsPos.copy(focus).addScaledVector(currentRay,Math.max(.3,hit-.22));
-      }
-      cam.position.copy(obsPos);
-      const targetYaw = t.yaw;
-      const targetPitch = -0.18;
-      // 平滑插值角度
-      let dy = targetYaw - obsYaw;
-      while(dy > Math.PI) dy -= Math.PI*2;
-      while(dy < -Math.PI) dy += Math.PI*2;
-      obsYaw += dy * Math.min(1, dt*5);
-      obsPitch += (targetPitch - obsPitch) * Math.min(1, dt*5);
-      cam.rotation.y = obsYaw;
-      cam.rotation.x = obsPitch;
-      cam.rotation.z = 0;
-    }
-  } else {
-    G.spectatingEnt = null;
-    G.observerTarget = null;
-    cam.position.lerp(new THREE.Vector3(0, 42, 12), Math.min(1, dt*3));
-    cam.rotation.order = 'YXZ';
-    cam.rotation.set(-1.25, 0, 0);
+  const cam=G.camera,first=G.observer?obsFP:fallenFP;
+  const alive=G.ents.filter(e=>e.alive && e.channel!=='downed' && (G.observer||e.team===G.player.team));
+  const t=selectTarget(alive,G.observerTarget,P.spectateIdx);
+  P.spectateIdx=0;
+  G.observerTarget=t;
+  G.spectatingEnt=first?t:null;
+  if(t){
+    follow.update(cam,t,first,dt,G.settings.calm,rayWalls);
+  }else if(follow.target){
+    follow.reset();
+  }else if(G.observer){
+    cam.position.set(0,42,12);
+    cam.rotation.set(-1.25,0,0,'YXZ');
   }
-  cam.fov = lerp(cam.fov, G.settings.fov, dt*10);
+  cam.fov=G.settings.fov;
   cam.updateProjectionMatrix();
-  if(vmGroup) vmGroup.visible = false;
+  if(vmGroup)vmGroup.visible=false;
 }

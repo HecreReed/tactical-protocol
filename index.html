@@ -110,6 +110,8 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 #banner{position:absolute;left:50%;top:32%;transform:translateX(-50%);text-align:center}
 #bannerBig{font-size:52px;font-weight:900;letter-spacing:10px;text-shadow:0 2px 18px rgba(0,0,0,.7)}
 #bannerSub{font-size:15px;letter-spacing:4px;color:var(--dim);margin-top:6px}
+#drawMeter{position:absolute;top:58%;left:50%;transform:translateX(-50%);display:grid;gap:4px;color:#e8fffb;text-align:center;font-size:13px;background:#0c192bd9;padding:7px 16px;border-top:2px solid var(--teal)}
+#drawMeter meter{width:162px;height:12px}
 #observerName.fallen{bottom:132px;font-size:13px}
 @media(max-width:600px){#observerName.fallen{bottom:195px;font-size:11px}}
 #observerName{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);padding:8px 16px;border-left:3px solid var(--teal);font-size:15px;background:var(--panel);white-space:nowrap}
@@ -405,7 +407,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 {
   "imports": {
     "three": "./vendor/three/three.module.min.js",
-    "tactical-protocol": "./dist/game-EUWWSXSH.js"
+    "tactical-protocol": "./dist/game-OD36YWNZ.js"
   }
 }
 </script>
@@ -433,6 +435,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
       <div class="alivedots enemy" id="dotsEnemy"></div>
     </div>
   </div>
+  <div id="drawMeter" class="hidden"><span></span><meter max="1"></meter></div>
   <div id="observerName" class="hidden"></div>
   <div id="spikeTag" class="hidden">SPIKE 已安放</div>
   <div id="combatReport" class="hidden"></div>
@@ -538,6 +541,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
   <div class="setRow"><label>准星</label><input type="color" id="setInk" aria-label="准星颜色"><label><input type="checkbox" id="setDot"> 中心点</label><label><input type="checkbox" id="setDynamic"> 动态</label></div>
   <div class="setRow"><label>准星长度</label><input id="setLen" type="range" min="2" max="14"><span class="val" id="setLenV"></span></div>
   <div class="setRow"><label>准星间距</label><input id="setGap" type="range" min="1" max="14"><span class="val" id="setGapV"></span></div>
+  <div class="setRow"><label>舒适度</label><label><input type="checkbox" id="setCalm"> 稳定镜头</label><label><input type="checkbox" id="setDarkFlash"> 暗色闪光</label></div>
   <div class="setRow"><label>视野 FOV</label><input type="range" id="setFov" min="60" max="100" step="1"><span class="val" id="setFovV"></span></div>
   <div class="setRow"><label>音量</label><input type="range" id="setVol" min="0" max="1" step="0.05"><span class="val" id="setVolV"></span></div>
   <div class="setRow"><label>阴影</label><div class="setBtns" id="setShadow"></div></div>

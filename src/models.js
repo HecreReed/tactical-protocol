@@ -152,7 +152,131 @@ export function poseOperator(rig,ent,time,dt){
   }
 }
 
-export function viewEquipment(g,w,dark,accent,mode,agentColor){
+// 手持装备和飞行物共用零件，纵轴朝上，前端朝 -Z。
+const loop=new T.TorusGeometry(.45,.05,6,28);
+export function gadget(kind,color,held=false){
+  const b=assembly(),lit=assembly(),g=new T.Group();
+  const stripe=(x,y,z,w,h,d,geo,rx,ry,rz)=>lit.add(color,x,y,z,w,h,d,geo,rx,ry,rz);
+  const both=fn=>{for(const side of [-1,1])fn(side);};
+  g.name=kind;
+  if(['recon','shock','suppress','relay'].includes(kind)){
+    const blade=kind==='suppress',length=blade?.28:.64;
+    b.add(ink,0,0,0,.028,.028,length,bevel);
+    stripe(0,.01,0,.012,.012,length*.98);
+    for(const z of [-.8,-.4,0,.4,.8])b.add(edge,0,0,z*length*.46,.038,.038,.014,bevel);
+    both(s=>{
+      b.link(plate,V3(0,0,-length*.67),V3(s*(blade?.088:.045),0,-length*.28),.038,.019);
+      lit.link(color,V3(0,.006,-length*.66),V3(s*(blade?.09:.046),.006,-length*.28),.012);
+      b.add(color,0,s*.022,length*.39,.009,.046,.13,cube,s*-.28);
+    });
+    if(held&&!blade){
+      b.add(ink,0,0,0,.054,.19,.072,bevel);
+      both(s=>{
+        const elbow=V3(0,s*.21,-.045),tip=V3(0,s*.37,.055);
+        b.link(plate,V3(0,s*.055,0),elbow,.061,.036);
+        b.link(edge,elbow,tip,.036,.026);
+        lit.link(color,V3(.015,s*.08,.014),V3(.015,s*.2,-.024),.012);
+        b.add(black,0,s*.36,.053,.028,.085,.085,tube,0,0,Math.PI/2);
+        stripe(.016,s*.36,.053,.064,.064,.064,loop,0,Math.PI/2);
+        b.link(edge,tip,V3(0,0,.286),.004);
+      });
+      stripe(-.022,.044,-.08,.069,.069,.069,loop);
+      g.rotation.z=-.36;
+    }
+  }else if(['camera','sova','tejo','dizzy','glider','wingman','seeker'].includes(kind)){
+    b.add(plate,0,0,0,.26,.19,.36,bevel);
+    b.add(ink,0,0,-.175,.19,.17,.14,bevel);
+    stripe(0,0,-.247,.145,.145,.145,loop);
+    stripe(0,0,-.248,.065,.065,.02,bevel);
+    both(s=>{
+      if(kind==='camera'){
+        b.add(ink,s*.13,0,.03,.06,.18,.24,bevel);
+      }else if(['dizzy','glider','wingman','seeker'].includes(kind)){
+        for(let j=0;j<3;j++){
+          const tip=V3(s*(.54-j*.1),.08-j*.043,.18+j*.086);
+          const base=V3(.075*s,.045,-.11+j*.086);
+          b.link(j===1?plate:color,base,tip,.054,.13);
+          lit.link(color,base,tip,.022);
+        }
+      }else{
+        for(const z of [-.15,.15]){
+          b.link(plate,V3(0,0,0),V3(s*.25,.04,z),.04);
+          b.add(black,s*.25,.05,z,.28,.065,.28,tube);
+          stripe(s*.25,.083,z,.223,.223,.223,loop,Math.PI/2);
+          b.add(edge,s*.25,.09,z,.186,.017,.025);
+        }
+      }
+    });
+  }else if(['boombot','trailblazer','prowler','thrash','decoy'].includes(kind)){
+    b.add(plate,0,0,0,.36,.34,.65,bevel);
+    b.add(ink,0,.08,-.245,.43,.31,.23,bevel);
+    stripe(0,.094,-.368,.316,.059,.018);
+    both(s=>{
+      if(kind==='boombot'){
+        b.add(black,.245*s,-.048,.01,.41,.142,.41,tube,0,0,Math.PI/2);
+        stripe(.32*s,-.048,.01,.286,.286,.286,loop,0,Math.PI/2);
+      }else{
+        for(const z of [-.18,.19])b.link(color,V3(s*.116,.04,z),V3(s*.235,-.265,z+.12),.088);
+        b.link(plate,V3(.12*s,.126,-.22),V3(.24*s,.31,-.05),.073);
+      }
+    });
+    if(kind==='decoy'){
+      b.add(ink,0,.56,0,.42,.7,.28,bevel);
+      stripe(0,.99,0,.24,.28,.24,bevel);
+      both(s=>b.add(plate,s*.124,-.37,0,.15,.78,.18));
+    }
+  }else if(['wall','deadlockBarrier','toxicWall','firewall','harborHighTide','astraDivide','isoContingency'].includes(kind)){
+    b.add(ink,0,-.027,0,.186,.064,.131,bevel);
+    for(let i=-2;i<=2;i++){
+      b.add(plate,i*.033,.01,0,.029,.02,.112);
+      stripe(i*.033,.062,0,.028,.065+.014*Math.cos(i),.013,bevel);
+    }
+    stripe(0,.012,.049,.16,.006,.01);
+  }else if(['flash','vectorFlash','yoruFlash','meddle','arc-rose','leer','saturate','smoke','slow','gravnet'].includes(kind)){
+    b.add(ink,0,0,0,.155,.155,.072,bevel);
+    stripe(0,0,0,.144,.144,.144,loop);
+    stripe(0,0,0,.056,.056,.095,bevel);
+    const n=kind==='smoke'?6:kind==='flash'?4:3;
+    for(let i=0;i<n;i++){
+      const a=i*Math.PI*2/n,c=Math.cos(a),s=Math.sin(a);
+      b.add(plate,.095*c,.095*s,0,.083,.05,.076,cube,0,0,a+.36);
+      stripe(.105*c,.105*s,0,.065,.014,.087,cube,0,0,a+.36);
+    }
+  }else if(['frag','molly','bignade','nade','clusterlet','hot','acid','gekkoMosh','rocket','tejoDelivery','nanoproj','razorvine','vetoTrap'].includes(kind)){
+    const h=kind==='rocket'?.56:kind==='bignade'?.26:.21;
+    b.add(plate,0,0,0,.16,h,.16,taper);
+    b.add(ink,0,h*.51,0,.117,.073,.117,tube);
+    for(const y of [-.43,-.28,.22,.42])stripe(0,h*y,0,.169,.016,.169,tube);
+    for(let i=0;i<6;i++){
+      const a=i*Math.PI/3;
+      b.add(ink,.079*Math.sin(a),-.005,.079*Math.cos(a),.041,h*.38,.022,cube,0,a);
+    }
+    b.add(edge,0,h*.72,0,.119,.024,.025,cube,0,0,-.2);
+    if(kind==='rocket')g.rotation.x=-Math.PI/2;
+  }else{
+    b.add(ink,0,0,0,.17,.13,.091,bevel);
+    b.add(plate,0,.005,.043,.146,.1,.016);
+    b.add(black,0,.006,.053,.114,.078,.005);
+    stripe(0,.01,.059,.055,.055,.055,loop);
+    both(s=>{
+      b.add(plate,s*.084,.012,0,.034,.13,.075,bevel);
+      stripe(s*.082,.02,.042,.01,.07,.015);
+      b.add(edge,s*.065,.079,0,.013,.063,.013,tube);
+    });
+    for(let i=-2;i<=2;i++)stripe(i*.02,-.031,.055,.013,.004,.009);
+  }
+  const glow=lit.finish();
+  glow.material.emissive.setHex(color);glow.material.emissiveIntensity=.65;
+  g.add(b.finish(),glow);
+  if(held && !['recon','shock','relay'].includes(kind)){
+    const size=new T.Box3().setFromObject(g).getSize(V3());
+    g.scale.setScalar(.177/Math.max(size.x,size.y,size.z));
+    g.rotation.set(-.32,-.37,-.16);
+  }
+  return g;
+}
+
+export function viewEquipment(g,w,dark,accent,mode,agentColor,kind='controller'){
   const b=assembly(),L=lengths[w.id]||.48;
   const id=w.id,pistol=w.def.cat==='pistol',heavy=w.def.cat==='heavy',short=id==='shorty';
   const drum=heavy||id==='judge',scope=w.def.ads?.scope;
@@ -177,12 +301,9 @@ export function viewEquipment(g,w,dark,accent,mode,agentColor){
   }
   if(mode==='cast'){
     glove(0,-.078,-.118,1);
-    const orb=new T.Mesh(new T.IcosahedronGeometry(.053,1),new T.MeshStandardMaterial({
-      color:agentColor,emissive:agentColor,emissiveIntensity:.68,flatShading:true}));
-    orb.position.set(0,.023,-.178);g.add(orb);
-    const orbit=new T.Mesh(new T.TorusGeometry(.07,.002,6,36),new T.MeshBasicMaterial({color:agentColor}));
-    orbit.position.copy(orb.position);orbit.rotation.x=1.27;g.add(orbit);
-    g.userData.orbit=orbit;
+    const device=gadget(kind,agentColor,true);
+    device.position.set(0,.015,-.17);
+    g.add(device);
   }else if(mode==='blade'){
     glove(.008,-.024,-.03,1);
     inset(0,0,-.027,.037,.046,.171,dark);

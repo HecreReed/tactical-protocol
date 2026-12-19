@@ -242,10 +242,7 @@ function followPath(bot, dt, sprint=true){
     if(a.state==='execute' && a.holdLook && a.goal && dist2d(bot.pos, a.goal) < 13){
       aimY = yawTo(bot.pos, a.holdLook);
     } else {
-      // 行进扫视：推进/搜索时视线在前进方向附近来回检查角落（更像人）
-      const scanning = a.state==='advance' || a.state==='hunt' || a.state==='fetch' || a.state==='retake' || a.state==='execute';
-      const sway = scanning ? Math.sin(G.now*1.15 + bot.id*1.7)*.2 : 0;
-      aimY = ty + sway;
+      aimY = ty;
     }
     bot.yaw += angDiff(bot.yaw, aimY) * Math.min(1, dt*8);
     bot.pitch *= (1 - dt*4);
@@ -812,7 +809,7 @@ export function updateBots(dt){
         if(arrived){
           bot.vel.x *= .6; bot.vel.z *= .6;
           if(a.holdLook){
-            const ty = yawTo(bot.pos, a.holdLook) + Math.sin(G.now*.5 + bot.id*1.9)*.35;
+            const ty = yawTo(bot.pos, a.holdLook);
             bot.yaw += angDiff(bot.yaw, ty) * Math.min(1, dt*4);
             bot.pitch *= (1 - dt*3);
           }
@@ -1447,31 +1444,18 @@ function navUpdate(bot, dt){
     arrived = true;
   }
   if(arrived && (a.hold || a.state==='stage')){
-    // 驻守朝向：优先最近接敌情报，其次预设视角；无情报时缓慢扫描角度（像人巡视）
+    // 架枪时优先看向最近接敌点。
     const c = a.contactMemory;
     const contactLook = estimatedContact(bot,c);
     const fresh = c && contactLook && G.now-c.observedAt<4 && c.confidence>.28 && navDistance(contactLook,bot.pos)<32;
     let look = a.holdLook;
     if(fresh) look = contactLook;
     if(look){
-      const sweep = fresh ? 0 : Math.sin(G.now*.55 + bot.id*2.1)*.3;
-      const ty = yawTo(bot.pos, look) + sweep;
+      const ty = yawTo(bot.pos, look);
       bot.yaw += angDiff(bot.yaw, ty)*Math.min(1,dt*5);
       bot.pitch *= (1-dt*3);
     }
-    // 微走位：每隔几秒在驻点附近小幅挪动（像真人架枪时的小碎步）
-    if(a.hold){
-      if(!a.microT || G.now > a.microT){
-        a.microT = G.now + rand(4.5, 8.5);
-        a.microOff = V3(a.hold.x + rand(-1.5,1.5), a.hold.y, a.hold.z + rand(-1.5,1.5));
-      }
-      if(a.microOff && dist2d(bot.pos, a.microOff) > .45){
-        const mdx = a.microOff.x - bot.pos.x, mdz = a.microOff.z - bot.pos.z;
-        const ml = Math.hypot(mdx,mdz)||1;
-        const mspd = moveSpeed(bot) * .3;
-        bot.vel.x = mdx/ml*mspd; bot.vel.z = mdz/ml*mspd;
-      } else { bot.vel.x *= .6; bot.vel.z *= .6; }
-    } else { bot.vel.x *= .6; bot.vel.z *= .6; }
+    bot.vel.x *= .6; bot.vel.z *= .6;
   }
   if(arrived && a.state==='fetch' && sp.state==='dropped' && atNavGoal(bot.pos, sp.pos, 1.4)){
     G.hooks.pickSpike?.(bot);

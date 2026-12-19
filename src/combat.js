@@ -5,7 +5,7 @@ import { WIDE } from './config.js';
 import { WORLD } from './mapData.js';
 import { colQuery } from './map.js';
 const LIM = WORLD/2 - .5;
-import { tracer, impactFX, bloodFX, muzzleFX, addMesh, spawnDrop } from './effects.js';
+import { screenHit,tracer, impactFX, bloodFX, muzzleFX, addMesh, spawnDrop } from './effects.js';
 import { sfx } from './audio.js';
 import { damageUtility } from './abilityRuntime.js';
 import { consumeIsoShield, handleAgentKill, recordAgentDeath, resolveAgentFatality } from './agentMechanics.js';
@@ -202,7 +202,7 @@ export function losBlocked(a, b){
   const len = dir.length(); if(len < 1e-4) return false;
   dir.divideScalar(len);
   if(rayWalls(a, dir, len) < len - .01) return true;
-  for(const s of G.smokes) if(segHitsSphere(a, b, s.pos, s.r)) return true;
+  for(const s of G.smokes)if(s.axis?screenHit(s,a,dir,len)<len:segHitsSphere(a,b,s.pos,s.r))return true;
   return false;
 }
 
@@ -320,6 +320,12 @@ export function fireShot(shooter, baseDir, def, spreadRad, opts={}){
     const b = rr*Math.sin(th) + (opts.pitchOff||0);
     const dir = V3().copy(baseDir).addScaledVector(right, a).addScaledVector(up, b).normalize();
     const hit = traceRay(origin,dir,200,shooter,['rifle','sniper','heavy'].includes(def.cat));
+    let screen=hit.dist;
+    for(const s of G.smokes)if(s.blocksBullets)screen=Math.min(screen,screenHit(s,origin,dir,screen));
+    if(screen<hit.dist){
+      const stop=origin.clone().addScaledVector(dir,screen);
+      impactFX(stop);tracer(origin,stop,tracerColor);continue;
+    }
     if(hit.wall){
       const piece=G.dynColliders.find(b=>b.hp>0 && Math.abs(rayAABB(origin,dir,b,200)-hit.dist)<.001);
       if(piece)piece.hp-=def.dmg?.[0]?.b||30;
@@ -345,9 +351,11 @@ export function fireShot(shooter, baseDir, def, spreadRad, opts={}){
     }
     let uHit=null;
     for(const utility of G.utilities.items){
-      if(!utility.blocksBullets||utility.team===shooter.team||utility.hp<=0)continue;
-      const center=V3(utility.pos.x,(utility.pos.y||0)+(utility.radius||1)*.5,utility.pos.z);
-      const d=raySphere(origin,dir,center,utility.radius||.5,hit.dist);
+      if(!(utility.blocksBullets||utility.hitRadius)||utility.team===shooter.team||utility.hp<=0)continue;
+      const radius=utility.hitRadius??utility.radius;
+      const center=V3().copy(utility.pos);
+      if(utility.blocksBullets || utility.source)center.y+=radius*.5;
+      const d=raySphere(origin,dir,center,radius,hit.dist);
       if(d<hit.dist&&(!uHit||d<uHit.d))uHit={utility,d};
     }
     if(uHit){

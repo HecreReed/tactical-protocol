@@ -10,7 +10,7 @@ export function commandSource(){
   if(!p || G.observer || G.paused || G.buyOpen || G.menuOpen || G.controlMode || G.smokeMode ||
      p.channel==='downed' || !['buy','live','planted'].includes(m?.phase))return null;
   if(p.alive)return p;
-  return availableMate(G.spectatingEnt)?G.spectatingEnt:G.ents.find(availableMate)??null;
+  return availableMate(G.observerTarget)?G.observerTarget:G.ents.find(availableMate)??null;
 }
 
 export function orders(m=G.match){

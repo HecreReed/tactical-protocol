@@ -1,4 +1,5 @@
-import { animate,cloud,field,column,shards } from './abilityVisuals.js';
+import { gadget } from './models.js';
+import { animate,cloud,curtain,field,column,shards } from './abilityVisuals.js';
 import * as THREE from 'three';
 import { G } from './state.js';
 import { V3 } from './utils.js';
@@ -81,6 +82,36 @@ export function teleportFX(p){
 export function flashFX(p){
   ripple(p,2.2,0xffe79d,.39,'burst');
   const f=getFlash(0xfff8c7,.26);f.mesh.position.copy(p);f.life=f.max=.22;f.grow=3;
+}
+
+// 屏障与地形分段贴合，视线和子弹使用同一组竖直平面。
+export function screenWall(points,duration,color,blocksBullets=false,velocity=null){
+  const parts=[];
+  for(let i=1;i<points.length;i++){
+    const a=points[i-1],b=points[i],axis=b.clone().sub(a);axis.y=0;
+    const width=axis.length();
+    if(width<.05)continue;
+    axis.normalize();
+    const height=3.5+Math.abs(b.y-a.y);
+    const mesh=new THREE.Mesh(new THREE.PlaneGeometry(width+.05,height),curtain(color));
+    mesh.rotation.y=Math.atan2(-axis.z,axis.x);
+    mesh.position.lerpVectors(a,b,.5).y=Math.min(a.y,b.y)+height*.5-.04;
+    scene.add(mesh);
+    const wall={mesh,pos:mesh.position,axis,r:width*.5,h:height*.5,born:G.now,until:G.now+duration,blocksBullets,velocity};
+    parts.push(wall);
+    G.smokes.push(wall);
+  }
+  return parts;
+}
+
+export function screenHit(s,origin,dir,range){
+  const normalX=-s.axis.z,normalZ=s.axis.x;
+  const dot=normalX*dir.x+normalZ*dir.z;
+  if(Math.abs(dot)<1e-6)return Infinity;
+  const dx=s.pos.x-origin.x,dz=s.pos.z-origin.z;
+  const d=(normalX*dx+normalZ*dz)/dot;
+  if(d<0||d>=range||Math.abs(origin.y+d*dir.y-s.pos.y)>s.h)return Infinity;
+  return Math.abs((dx-dir.x*d)*s.axis.x+(dz-dir.z*d)*s.axis.z)<=s.r+.025?d:Infinity;
 }
 
 export function spawnSmoke(pos,r,dur,color=0x889fda){
@@ -174,24 +205,33 @@ export function spawnTrap(pos, yaw, ent){
   g.position.copy(pos); g.rotation.y = yaw;
   scene.add(g);
   const tr = { pos:pos.clone(), team:ent.team, owner:ent, mesh:g, until:G.now+90 };
-  tr.utility = registerUtility(G.utilities, { type:'trapwire', team:ent.team, ownerId:ent.id, hp:20, pos:tr.pos, until:tr.until, recallable:true, source:tr });
+  tr.utility = registerUtility(G.utilities, { type:'trapwire',hitRadius:.24, team:ent.team, ownerId:ent.id, hp:20, pos:tr.pos, until:tr.until, recallable:true, source:tr });
   G.traps.push(tr);
   return tr;
 }
 
 // ---- 投掷物可视化：发光弹体 + 拖尾轨迹 ----
-const projColors = { smoke:0xbfc9d8, flash:0xffe9a0, molly:0xff7a30, slow:0x7fd0ff, shock:0x8fd3ff,
+export function deployNode(type,pos,owner,duration,hp,extra={}){
+  const color=owner.team==='enemy'?0xff526c:type==='suppress'?0xb288ff:0x41ffe1;
+  const mesh=gadget(type,color);
+  mesh.position.copy(pos);
+  mesh.scale.setScalar(type==='recon'?.76:1.5);
+  scene.add(mesh);
+  return registerUtility(G.utilities,{type,team:owner.team,ownerId:owner.id,hp,pos,mesh,
+    until:G.now+duration,hitRadius:.28,onDestroy:()=>removeMesh(mesh),...extra});
+}
+
+const projColors = { glider:0x9cec55,relay:0x5aeaff,meddle:0xdf82ff,hot:0xff5e19,gravnet:0x80b9ff,gekkoMosh:0xabff56,razorvine:0xc8a1ff,smoke:0xbfc9d8, flash:0xffe9a0, molly:0xff7a30, slow:0x7fd0ff, shock:0x8fd3ff,
   recon:0x39d0c9, nade:0xff9a3d, bignade:0xff7a30, frag:0x9fb4ff, acid:0x59d97f, suppress:0xb478ff, rocket:0xffd070, clusterlet:0xffb060 };
 const TRAIL_N = 16;
 export function attachProjectileVisual(p){
   const col = projColors[p.type] ?? (p.owner?.team==='enemy'?0xff6979:0x46ffe2);
-  const big = p.type==='rocket';
-  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(big?.17:.11,1),
-    new THREE.MeshStandardMaterial({color:col, emissive:col, emissiveIntensity:1.1, roughness:.3}));
-  const halo = new THREE.Mesh(new THREE.TorusGeometry(big?.26:.165,.018,5,18),
-    new THREE.MeshBasicMaterial({color:col, transparent:true, opacity:.86, blending:THREE.AdditiveBlending, depthWrite:false}));
-  const g = new THREE.Group();
-  const cross=halo.clone();cross.rotation.y=Math.PI/2;g.add(core,halo,cross);
+  const g=new THREE.Group();
+  const kind=p.scoutType||p.type;
+  const model=gadget(kind,col);
+  if(p.type==='clusterlet')model.scale.setScalar(.55);
+  else if(!p.scoutType && !['boombot','recon','shock','rocket','glider'].includes(kind))model.scale.setScalar(1.5);
+  g.add(model);
   g.position.copy(p.pos);
   scene.add(g);
   const trailGeo = new THREE.BufferGeometry();
@@ -206,7 +246,11 @@ export function updateProjectileVisual(p, dt){
   if(!p.mesh) return;
   p.mesh.visible=p.trail.visible=G.controlMode?.unit!==p;
   p.mesh.position.copy(p.pos);
-  p.mesh.rotation.y += dt*7; p.mesh.rotation.x += dt*5;
+  if(p.vel.lengthSq()>.001){
+    p.mesh.rotation.set(Math.atan2(p.vel.y,Math.hypot(p.vel.x,p.vel.z)),Math.atan2(-p.vel.x,-p.vel.z),0,'YXZ');
+  }
+  if(!p.scoutType && !['recon','shock','relay','suppress','rocket','boombot','glider'].includes(p.type))p.mesh.rotateZ((G.now-p.born)*4);
+  if(p.type==='boombot'||p.scoutType==='camera')p.trail.visible=false;
   p.trailPts.push(p.pos.clone());
   if(p.trailPts.length > TRAIL_N) p.trailPts.shift();
   const a = p.trail.geometry.attributes.position.array;
@@ -217,6 +261,7 @@ export function updateProjectileVisual(p, dt){
   p.trail.geometry.attributes.position.needsUpdate = true;
 }
 export function removeProjectileVisual(p){
+  if(p.owner?.abilityState?.glider===p)delete p.owner.abilityState.glider;
   if(p.mesh){ removeMesh(p.mesh); p.mesh = null; }
   if(p.trail){ removeMesh(p.trail); p.trail = null; }
 }
@@ -312,7 +357,7 @@ export function spawnDevice(type, pos, ent, opts={}){
   const d = { type, pos:pos.clone(), team:ent.team, owner:ent, mesh:g, lamp, ring,
     until: opts.until ?? (G.now+60), armAt: opts.armAt ?? 0, r: opts.r ?? 3, tick: 0 };
   const hp = type==='lockdown' ? 200 : type==='beacon' ? 100 : 20;
-  d.utility = registerUtility(G.utilities, { type, team:ent.team, ownerId:ent.id, hp, pos:d.pos, until:d.until, radius:d.r, recallable:type==='alarm', source:d });
+  d.utility = registerUtility(G.utilities, { type,team:ent.team,ownerId:ent.id,hp,pos:d.pos,hitRadius:type==='lockdown'?.65:.32, until:d.until, radius:d.r, recallable:type==='alarm', source:d });
   G.traps.push(d);
   sfx.wall(G.player ? pos.distanceTo(G.player.pos) : 0);
   return d;
@@ -419,7 +464,8 @@ export function updateFX(dt){
     const age = G.now - s.born;
     const rem=s.until-G.now;
     animate(s.mesh,age,s.until-s.born);
-    s.core.material.opacity=.52*Math.min(1,Math.max(0,rem*2));
+    if(s.velocity)s.pos.addScaledVector(s.velocity,dt);
+    if(s.core)s.core.material.opacity=.52*Math.min(1,Math.max(0,rem*2));
     if(rem <= 0){ if(s.mesh) removeMesh(s.mesh); if(s.core) removeMesh(s.core); G.smokes.splice(i,1); }
   }
   // zones
@@ -466,6 +512,7 @@ export function clearRoundFX(){
   G.castMode = null;
   if(G.smokeMode?.ring) removeMesh(G.smokeMode.ring);
   G.smokeMode = null;
+  for(const u of G.utilities.items)if(u.mesh)removeMesh(u.mesh);
   G.utilities.items.length = 0;
   G.utilities.nextId = 1;
   G.controlMode = null;

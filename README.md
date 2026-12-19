@@ -23,11 +23,19 @@
 | 直接选点、集结 | 4 / 5 / 6 / 7、T |
 | 计分板、暂停和设置 | 按住 Tab、P |
 | 阵亡后切换队友、向观战队友集结 | 空格、T 或 Z 后按 5 |
-| 纯观战时切换目标和视角 | 空格、V |
+| 观战切换队友、切换视角 | 空格、V |
+| 箭矢蓄力、反弹 | 按住左键蓄力，松开发射。右键切换 0 / 1 / 2 次 |
+| 弧线闪光 | 左键向左，右键向右 |
+| 屏障选向、部署 | 右键旋转，左键确认 |
+| 单体治疗 | 左键瞄准队友，右键自疗 |
+| 无人机移动、升降、行动、退出 | WASD、空格 / Ctrl、左键、右键 |
+| 双点轰击 | 点击两处发射，选一处后按 Enter 可单发，Esc 取消 |
 
 阵亡后仍可指挥。下包后按 Z 选守包、回防或交叉架枪。指令不打断拆包。
 
 鼠标未锁定时可用方向键转向。按 P 调整灵敏度、开镜倍率和准星。
+
+「稳定镜头」和「暗色闪光」默认开启。前者取消持枪起伏和镜头上跳，保留弹道后坐力。后者用暗色遮挡代替白屏。两项可分别关闭。
 
 Vector（矢量）可以隔空拾取武器和 Spike。C 投掷折光弹，Q 向前腾跃，E 牵引同层敌人，X 让目标区域内的敌人短暂浮空。其他角色的技能说明见选人卡，悬停可查看技能名称。
 
@@ -61,6 +69,6 @@ npm run simulate
 | --- | --- |
 | `main.js`、`state.js`、`game.js` | 游戏循环、共享状态、经济与回合 |
 | `mapData.js`、`map.js`、`scenery.js`、`skyline.js` | 地图布局、碰撞与导航、场景建模 |
-| `player.js`、`combat.js`、`bots.js`、`radio.js` | 输入、武器、命中和 AI |
-| `agentCatalog.js`、`abilities.js`、`agentMechanics.js` | 角色配置、施法、资源与持续效果 |
+| `player.js`、`viewMotion.js`、`combat.js`、`bots.js`、`radio.js` | 输入、武器、命中和 AI |
+| `agentCatalog.js`、`abilities.js`、`flight.js`、`agentMechanics.js` | 角色配置、施法、资源与持续效果 |
 | `models.js`、`abilityVisuals.js`、`effects.js`、`hud.js` | 模型、技能特效、商店与战术界面 |

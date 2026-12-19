@@ -3,10 +3,12 @@ import * as T from 'three';
 const vertexShader=`
 varying vec3 p;
 varying vec2 st;
+varying vec3 world;
 varying float rim;
 void main(){
   vec4 eye=modelViewMatrix*vec4(position,1.);
   p=position;
+  world=(modelMatrix*vec4(position,1.)).xyz;
   st=uv*2.-1.;
   rim=1.-abs(dot(normalize(normalMatrix*normal),normalize(eye.xyz)));
   gl_Position=projectionMatrix*eye;
@@ -15,6 +17,7 @@ void main(){
 const common=`
 varying vec3 p;
 varying vec2 st;
+varying vec3 world;
 varying float rim;
 uniform vec3 tint;
 uniform float clockTime;
@@ -51,6 +54,21 @@ export function cloud(color){
     vec3 col=mix(tint*.17,tint*1.3,.45*a+.41*b+.15*n.y+.14);
     col+=tint*.17*vein+vec3(.045,.063,.107)*b+vec3(.32)*pow(rim,3.);
     gl_FragColor=vec4(mix(col*.63+tint*vein*.64,col,fade),1.);
+  `,true);
+}
+
+export function curtain(color){
+  return material(color,`
+    float t=clockTime*.56;
+    vec2 q=vec2((world.x+world.z*.83)*.58,world.y*.48);
+    float eddy=noise2(q+vec2(t,-t));
+    float waves=noise2(q*vec2(2.8,1.3)+vec2(eddy-t,-2.*t));
+    float crest=.82+.14*eddy+.035*sin(q.x*4.+t*3.);
+    if(st.y>crest)discard;
+    float edge=smoothstep(crest-.12,crest,st.y);
+    float filaments=pow(abs(sin(9.*waves+st.y*5.+t)),14.);
+    vec3 rgb=tint*(.24+waves*.68+.23*filaments)+vec3(.04,.08,.12)*eddy;
+    gl_FragColor=vec4(mix(rgb,vec3(.65,.96,1.),edge*.75),1.);
   `,true);
 }
 

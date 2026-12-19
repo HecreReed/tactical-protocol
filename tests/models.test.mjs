@@ -24,7 +24,7 @@ test('every weapon, held skill and launcher has finite first-person geometry',()
   for(const mode of ['cast','launcher']){
     const group=new T.Group();
     viewEquipment(group,{id:'classic',def:WEAPONS[0]},new T.MeshStandardMaterial(),new T.MeshStandardMaterial(),mode,0x25e6bc);
-    if(mode==='cast')assert.ok(group.userData.orbit);
+    if(mode==='cast')assert.equal(group.getObjectByName('controller')?.children.length,2);
     check(group);
     removeMesh(group);
   }
