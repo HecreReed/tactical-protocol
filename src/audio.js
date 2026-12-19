@@ -1,14 +1,18 @@
-import { G } from './state.js?v=31';
-import { clamp } from './utils.js?v=31';
+import { G } from './state.js';
+import { clamp } from './utils.js';
 
 let ctx = null, master = null;
 
 export function initAudio(){
-  if(ctx) return;
+  if(ctx){ if(ctx.state==='suspended')ctx.resume().catch(()=>{}); return; }
   ctx = new (window.AudioContext||window.webkitAudioContext)();
   master = ctx.createGain();
   master.gain.value = G.settings.volume;
   master.connect(ctx.destination);
+  const resume=()=>{if(ctx.state==='suspended')ctx.resume().catch(()=>{});};
+  window.addEventListener('pointerdown',resume);
+  window.addEventListener('keydown',resume);
+  resume();
 }
 export function setVolume(v){ if(master) master.gain.value = v; }
 const now = ()=> ctx ? ctx.currentTime : 0;
@@ -20,8 +24,16 @@ function noiseBuf(dur=0.5){
   for(let i=0;i<n;i++) d[i]=Math.random()*2-1;
   return buf;
 }
+function output(node,pos){
+  const listener=G.player?.alive?G.player:G.observerTarget;
+  if(!pos || !listener || !ctx.createStereoPanner){node.connect(master);return;}
+  const dx=pos.x-listener.pos.x,dz=pos.z-listener.pos.z;
+  const pan=ctx.createStereoPanner();
+  pan.pan.value=clamp((dx*Math.cos(listener.yaw)-dz*Math.sin(listener.yaw))/Math.max(1,Math.hypot(dx,dz)),-1,1);
+  node.connect(pan);pan.connect(master);
+}
 let _noise;
-function playNoise({dur=0.2, vol=0.3, hp=0, lp=8000, decay=0.15, delay=0}){
+function playNoise({pos,dur=0.2, vol=0.3, hp=0, lp=8000, decay=0.15, delay=0}){
   if(!ctx) return;
   if(!_noise) _noise = noiseBuf(1);
   const src = ctx.createBufferSource(); src.buffer=_noise; src.loop=true;
@@ -32,10 +44,10 @@ function playNoise({dur=0.2, vol=0.3, hp=0, lp=8000, decay=0.15, delay=0}){
   let node = src;
   if(lp<20000){ const f=ctx.createBiquadFilter(); f.type='lowpass'; f.frequency.value=lp; node.connect(f); node=f; }
   if(hp>0){ const f=ctx.createBiquadFilter(); f.type='highpass'; f.frequency.value=hp; node.connect(f); node=f; }
-  node.connect(g); g.connect(master);
+  node.connect(g); output(g,pos);
   src.start(t); src.stop(t+dur+delay+0.05);
 }
-function playTone({f=440, f2=null, type='sine', vol=0.2, dur=0.15, delay=0}){
+function playTone({pos,f=440, f2=null, type='sine', vol=0.2, dur=0.15, delay=0}){
   if(!ctx) return;
   const o = ctx.createOscillator(), g = ctx.createGain();
   const t = now()+delay;
@@ -43,30 +55,30 @@ function playTone({f=440, f2=null, type='sine', vol=0.2, dur=0.15, delay=0}){
   if(f2) o.frequency.exponentialRampToValueAtTime(Math.max(1,f2), t+dur);
   g.gain.setValueAtTime(vol,t);
   g.gain.exponentialRampToValueAtTime(0.001, t+dur);
-  o.connect(g); g.connect(master);
+  o.connect(g); output(g,pos);
   o.start(t); o.stop(t+dur+0.05);
 }
 
 const distVol = d => clamp(1/(1+d*0.09), 0.03, 1);
 
 export const sfx = {
-  shot(cat, d=0){
+  shot(cat, d=0,pos){
     const v = distVol(d);
     switch(cat){
-      case 'pistol': playNoise({vol:.32*v,lp:3800,decay:.09}); playTone({f:190,f2:60,type:'triangle',vol:.2*v,dur:.07}); break;
-      case 'smg':    playNoise({vol:.26*v,lp:4200,decay:.06}); playTone({f:220,f2:80,type:'square',vol:.1*v,dur:.05}); break;
-      case 'rifle':  playNoise({vol:.38*v,lp:3200,decay:.11}); playTone({f:150,f2:48,type:'sawtooth',vol:.22*v,dur:.09}); break;
-      case 'sniper': playNoise({vol:.5*v,lp:2200,decay:.3}); playTone({f:100,f2:30,type:'sawtooth',vol:.3*v,dur:.25}); break;
-      case 'heavy':  playNoise({vol:.3*v,lp:2800,decay:.09}); playTone({f:130,f2:55,type:'square',vol:.16*v,dur:.07}); break;
-      case 'shotgun':playNoise({vol:.5*v,lp:2500,decay:.18}); playTone({f:90,f2:35,type:'sawtooth',vol:.28*v,dur:.14}); break;
-      case 'melee':  playNoise({vol:.12*v,hp:2000,decay:.06}); break;
-      case 'ult':    playTone({f:900,f2:300,type:'sawtooth',vol:.14*v,dur:.1}); playNoise({vol:.1*v,hp:1500,decay:.08}); break;
+      case 'pistol': playNoise({pos,vol:.32*v,lp:3800,decay:.09}); playTone({pos,f:190,f2:60,type:'triangle',vol:.2*v,dur:.07}); break;
+      case 'smg':    playNoise({pos,vol:.26*v,lp:4200,decay:.06}); playTone({pos,f:220,f2:80,type:'square',vol:.1*v,dur:.05}); break;
+      case 'rifle':  playNoise({pos,vol:.38*v,lp:3200,decay:.11}); playTone({pos,f:150,f2:48,type:'sawtooth',vol:.22*v,dur:.09}); break;
+      case 'sniper': playNoise({pos,vol:.5*v,lp:2200,decay:.3}); playTone({pos,f:100,f2:30,type:'sawtooth',vol:.3*v,dur:.25}); break;
+      case 'heavy':  playNoise({pos,vol:.3*v,lp:2800,decay:.09}); playTone({pos,f:130,f2:55,type:'square',vol:.16*v,dur:.07}); break;
+      case 'shotgun':playNoise({pos,vol:.5*v,lp:2500,decay:.18}); playTone({pos,f:90,f2:35,type:'sawtooth',vol:.28*v,dur:.14}); break;
+      case 'melee':  playNoise({pos,vol:.12*v,hp:2000,decay:.06}); break;
+      case 'ult':    playTone({pos,f:900,f2:300,type:'sawtooth',vol:.14*v,dur:.1}); playNoise({pos,vol:.1*v,hp:1500,decay:.08}); break;
     }
   },
   reload(){ playTone({f:800,f2:500,type:'square',vol:.06,dur:.05}); playTone({f:500,f2:900,type:'square',vol:.06,dur:.05,delay:.25}); },
   dryfire(){ playTone({f:1200,type:'square',vol:.05,dur:.03}); },
   equip(){ playNoise({vol:.06,hp:1000,decay:.05}); },
-  step(d=0,walk=false){ const v=distVol(d)*(walk?0.25:1); playNoise({vol:.045*v,hp:300,lp:900,decay:.05}); },
+  step(d=0,walk=false,pos){ const v=distVol(d)*(walk?0.25:1); playNoise({pos,vol:.045*v,hp:300,lp:900,decay:.05}); },
   hit(){ playTone({f:1300,type:'square',vol:.09,dur:.04}); },
   headshot(){ playTone({f:1900,f2:2400,type:'square',vol:.11,dur:.07}); },
   kill(){ playTone({f:520,f2:780,type:'sine',vol:.12,dur:.12}); playTone({f:780,f2:1040,type:'sine',vol:.1,dur:.12,delay:.08}); },

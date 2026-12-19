@@ -7,28 +7,29 @@ const EXPECTED_NAMES = [
   'Astra', 'Breach', 'Brimstone', 'Chamber', 'Clove', 'Cypher', 'Deadlock',
   'Fade', 'Gekko', 'Harbor', 'Iso', 'Jett', 'KAY/O', 'Killjoy', 'Miks',
   'Neon', 'Omen', 'Phoenix', 'Raze', 'Reyna', 'Sage', 'Skye', 'Sova',
-  'Tejo', 'Veto', 'Viper', 'Vyse', 'Waylay', 'Yoru',
+  'Tejo', 'Vector', 'Veto', 'Viper', 'Vyse', 'Waylay', 'Yoru',
 ];
 
-test('catalog contains the current 29-agent official roster', () => {
-  assert.equal(AGENT_LIST.length, 29);
+test('catalog contains the playable roster', () => {
+  assert.equal(AGENT_LIST.length, 30);
   assert.deepEqual(AGENT_LIST.map(id => AGENTS[id].name).sort(), EXPECTED_NAMES);
 });
 
-test('every agent exposes four distinct official ability slots', () => {
+test('every agent exposes four distinct ability slots', () => {
   const implementationIds = new Set();
   for(const id of AGENT_LIST){
     const agent = AGENTS[id];
     assert.deepEqual(Object.keys(agent.ab), ['c', 'q', 'e', 'x'], id);
-    assert.match(agent.portrait, /^\.\/assets\/agents\/[a-z0-9-]+\/portrait\.webp$/);
+    assert.match(agent.portrait, /^\.\/assets\/agents\/[a-z0-9-]+\/portrait\.(?:webp|svg)$/);
     for(const [key, ability] of Object.entries(agent.ab)){
+      assert.match(ability.hint,/\p{Script=Han}/u);
       assert.ok(ability.impl, `${id}.${key} has an implementation id`);
       assert.equal(implementationIds.has(ability.impl), false, ability.impl);
       implementationIds.add(ability.impl);
-      assert.match(ability.icon, /^\.\/assets\/agents\/[a-z0-9-]+\/[cqex]\.png$/);
+      assert.match(ability.icon, /^\.\/assets\/agents\/[a-z0-9-]+\/[cqex]\.(?:png|svg)$/);
     }
   }
-  assert.equal(implementationIds.size, 116);
+  assert.equal(implementationIds.size, 120);
 });
 
 test('all catalog media is stored locally and nonempty', async () => {

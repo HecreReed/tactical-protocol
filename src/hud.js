@@ -1,15 +1,16 @@
-import { G, saveSettings } from './state.js?v=31';
-import { WEAPONS, AGENTS, SKINS, DIFFICULTIES, L_ARMOR_COST, H_ARMOR_COST } from './config.js?v=31';
-import { MAPS, inAnyOpen, snapToNav, WORLD } from './map.js?v=31';
-import { fmtTime, clamp, dist2d, V3 } from './utils.js?v=31';
-import { curWeapon, eyePos, losBlocked } from './combat.js?v=31';
+import { G, saveSettings } from './state.js';
+import { WEAPONS, AGENTS, SKINS, DIFFICULTIES, L_ARMOR_COST, H_ARMOR_COST } from './config.js';
+import { MAPS, groundAt, inAnyOpen, snapToNav, WORLD } from './map.js';
+import { playerView } from "./player.js";
+import { yawTo, fmtTime, clamp, dist2d, V3 } from './utils.js';
+import { curWeapon, eyePos, losBlocked } from './combat.js';
 import { DEFUSE_SECONDS, PLANT_SECONDS } from './objective.js';
 import { scheduleAbilityEvent } from './abilityCore.js';
-import { weaponRefund, armorRefund, tryBuyWeapon, tryBuyArmor, trySellWeapon, trySellArmor, sideOf } from './game.js?v=31';
-import { buyAbility, sellAbility } from './abilities.js?v=31';
-import { spawnSmoke, targetRing } from './effects.js?v=31';
-import { abilityIcon } from './icons.js?v=31';
-import { sfx, setVolume } from './audio.js?v=31';
+import { weaponRefund, armorRefund, tryBuyWeapon, tryBuyArmor, trySellWeapon, trySellArmor, sideOf } from './game.js';
+import { buyAbility, sellAbility, canRecast } from './abilities.js';
+import { spawnSmoke, targetRing } from './effects.js';
+import { abilityIcon } from './icons.js';
+import { sfx, setVolume } from './audio.js';
 
 const $ = id => document.getElementById(id);
 let els = {};
@@ -66,9 +67,12 @@ export function initHUD(){
 
   $('buyClose').onclick = ()=> setBuyOpen(false,true);
   $('buyReady').onclick = ready;
-  $('leaveMatch').onclick = ()=>{
-    if(confirm('退出本场比赛并返回选图？')) location.reload();
-  };
+  for(const [id,mode] of [['restartMatch','restart'],['changeAgent','agent'],['leaveMatch','map']]){
+    $(id).onclick=()=>{
+      if(confirm('结束当前比赛并'+$(id).textContent+'？'))G.hooks.resetMatch(mode);
+    };
+  }
+  $('newMatch').onclick=()=>G.hooks.resetMatch('map');
   $('gearBtn').onclick = ()=> openSettings();
   $('lockSettings').onclick = (e)=>{ e.stopPropagation(); openSettings(); };
   $('settingsClose').onclick = ()=> closeSettings();
@@ -97,6 +101,16 @@ export function initHUD(){
 }
 
 function updateOverlays(p){
+  if(G.now>=hmT)els.hitmarker.style.opacity=0;
+  const strength=clamp((vigT-G.now)*3,0,.92);
+  els.vignette.style.opacity=strength;
+  const arc=$('hitDirection');
+  arc.style.opacity=damageOrigin && p ? strength:0;
+  if(strength && p && damageOrigin)arc.style.transform='rotate('+(p.yaw-yawTo(p.pos,damageOrigin))+'rad)';
+  for(const item of [...els.killfeed.children]){
+    const left=item.dataset.expires-G.now;
+    if(left<=0)item.remove();else item.style.opacity=Math.min(1,left*2);
+  }
   const flash = clamp(((p?.flashUntil||0)-G.now)/1.2,0,1);
   const daze = clamp((p?.dazeUntil||0)-G.now,0,1);
   els.flashOverlay.style.opacity = p?.alive ? Math.max(.96*flash*flash,.38*daze) : 0;
@@ -105,11 +119,11 @@ function updateOverlays(p){
 }
 
 // ---------- controller tactical targeting map ----------
-const sMap = { open:false, ent:null, key:null, placed:0 };
+const sMap = { open:false, ent:null, key:null };
 function openSmokeMap(ent, key, mode='smoke'){
   if(sMap.open) return;
   G.hooks.releaseInput?.();
-  sMap.open = true; sMap.ent = ent; sMap.key = key; sMap.placed = 0; sMap.mode = mode;
+  sMap.open = true; sMap.ent = ent; sMap.key = key; sMap.mode = mode;
   els.smokeMap.querySelector('h2').textContent = mode==='tp' ? '🌑 从影而袭 — 点击地图传送' : '🛰️ 空降烟幕 — 战术地图';
   els.smokeMap.classList.remove('hidden');
   G.menuOpen = true;
@@ -118,11 +132,9 @@ function openSmokeMap(ent, key, mode='smoke'){
 }
 function closeSmokeMap(relock=true){
   if(!sMap.open) return;
-  const { ent, key, placed } = sMap;
   sMap.open = false;
   els.smokeMap.classList.add('hidden');
   G.menuOpen = false;
-  if(placed > 0 && key==='e' && ent) ent.abCd.e = G.now + (ent.ab[key]?.def.cd || 20);
   if(relock) G.hooks.requestLock?.();
   else if(G.player && !G.locked) G.hooks.pause?.();
 }
@@ -169,7 +181,7 @@ function smokeMapClick(e){
   if(!sMap.open) return;
   const ent = sMap.ent;
   const ph = G.match?.phase;
-  if(!ent?.alive || (ph!=='live' && ph!=='planted')){ closeSmokeMap(false); return; }
+  if(!ent?.alive || G.now<ent.suppressedUntil || (ph!=='live' && ph!=='planted')){ closeSmokeMap(false); return; }
   const slot = ent.ab[sMap.key];
   if(sMap.mode!=='tp' && slot.n <= 0){ closeSmokeMap(); return; }
   const rect = els.smokeMapCanvas.getBoundingClientRect();
@@ -180,20 +192,20 @@ function smokeMapClick(e){
   if(sMap.mode==='tp'){
     // 从影而袭：地图传送
     const from = ent.pos.clone();
-    const dest = snapToNav(V3(wx, 0, wz));
+    const dest = snapToNav(groundAt(wx,wz,3.25));
     ent.pos.set(dest.x, dest.y, dest.z);
     ent.vel.set(0,0,0);
     ent.ult = 0;
-    targetRing(V3(from.x,0,from.z), 1.6, 900, 0x8a6fd8);
-    targetRing(V3(dest.x,0,dest.z), 1.6, 900, 0x8a6fd8);
+    targetRing(from, 1.6, 900, 0x8a6fd8);
+    targetRing(dest, 1.6, 900, 0x8a6fd8);
     sfx.teleport(0);
     G.hooks.hudMsg?.('暗影降临！');
     closeSmokeMap();
     return;
   }
   slot.n--;
-  sMap.placed++;
-  const pt = V3(wx, 0, wz);
+  if(slot.def.cd && !ent.abCd.e)ent.abCd.e=G.now+slot.def.cd;
+  const pt = groundAt(wx,wz,3.25);
   targetRing(pt, 4.5, 1200);
   scheduleAbilityEvent(G.abilityEvents,G.now+1.1,()=>spawnSmoke(pt,4.5,19),'smoke');
   sfx.ability();
@@ -204,12 +216,27 @@ function smokeMapClick(e){
 // ---------- 设置 ----------
 function buildSettings(){
   const s = G.settings;
+  for(const [id,key] of [['setGap','gap'],['setLen','len']]){
+    $(id).value=s[key];
+    $(id).oninput=()=>{s[key]=+$(id).value;$(id+'V').textContent=s[key]+' px';};
+    $(id).oninput();
+  }
+  $('setInk').value=s.ink;
+  $('setInk').oninput=()=>s.ink=$('setInk').value;
+  for(const [id,key] of [['setDot','dot'],['setDynamic','dynamic']]){
+    $(id).checked=s[key];
+    $(id).onchange=()=>s[key]=$(id).checked;
+  }
   const sens = $('setSens'), fov = $('setFov'), vol = $('setVol');
   const upd = ()=>{
     $('setSensV').textContent = (+sens.value).toFixed(2);
     $('setFovV').textContent = fov.value;
     $('setVolV').textContent = Math.round(vol.value*100)+'%';
   };
+  const ads=$('setAds');
+  ads.value=s.adsMul;
+  ads.oninput=()=>{ s.adsMul=+ads.value; $('setAdsV').textContent=s.adsMul.toFixed(2); };
+  ads.oninput();
   sens.value = s.sensMul; fov.value = s.fov; vol.value = s.volume;
   upd();
   sens.oninput = ()=>{ s.sensMul = +sens.value; upd(); };
@@ -318,6 +345,28 @@ export function showAgentSelect(cb){
   toStep(1);
   // 地图
   let mapSel = MAPS[0].id;
+  const modes=[...$('quickModes').children];
+  const markMode=()=>modes.forEach((button,i)=>{
+    const chosen=!!i===!!G.settings.quick;
+    button.classList.toggle('sel',chosen);button.setAttribute('aria-pressed',chosen);
+  });
+  modes.forEach((button,i)=>button.onclick=()=>{G.settings.quick=!!i;saveSettings();markMode();});
+  markMode();
+  G.hooks.resetHUD=mode=>{
+    sMap.open=false;
+    els.hud.classList.add('hidden');
+    for(const el of [els.endScreen,els.buyMenu,els.lockHint,els.scoreboard,els.smokeMap,els.scope,els.interactTip,els.progWrap])el.classList.add('hidden');
+    els.killfeed.replaceChildren();
+    visCache.t=-1;visCache.list=[];_mmLast=-1;tbCache=abCache=crCache='';
+    bannerUntil=messageUntil=hmT=vigT=0;
+    els.flashOverlay.style.opacity=0;
+    if(mode==='restart')els.hud.classList.remove('hidden');
+    else{
+      els.agentSelect.classList.remove('hidden');
+      $('roles').firstChild.click();
+      toStep(mode==='agent'?2:1);
+    }
+  };
   drawMapPreview(MAPS[0]);
   els.mapCards.innerHTML = '';
   MAPS.forEach((m,i)=>{
@@ -371,13 +420,18 @@ export function showAgentSelect(cb){
       if(e.code==='Enter' || e.code==='Space'){ e.preventDefault(); card.click(); }
     };
     card.style.setProperty('--ac', '#'+a.color.toString(16).padStart(6,'0'));
-    card.innerHTML = `<img class="portrait" src="${a.portrait}" alt="${a.name}"><h2>${a.name}</h2><div class="role">${a.role} · ${a.desc}</div>
+    card.innerHTML = `<img class="portrait" src="${a.portrait}" alt="${a.name}"><h2>${a.name}</h2><div class="role">${roles[a.role]} · ${a.desc}</div>
       <ul>
         <li>${abilityIcon(a.ab.c)}<span class="k">C</span><b>${a.ab.c.name}</b></li>
         <li>${abilityIcon(a.ab.q)}<span class="k">Q</span><b>${a.ab.q.name}</b></li>
         <li>${abilityIcon(a.ab.e)}<span class="k">E</span><b>${a.ab.e.name}</b> <i>免费</i></li>
         <li>${abilityIcon(a.ab.x)}<span class="k">X</span><b>${a.ab.x.name}</b> <i>${a.ultCost}点</i></li>
       </ul>`;
+    card.querySelectorAll('li').forEach((el,i)=>{
+      const def=Object.values(a.ab)[i];
+      el.title=def.name;
+      el.querySelector('b').textContent=def.hint;
+    });
     card.onclick = ()=>{
       els.agentSelect.classList.add('hidden');
       els.hud.classList.remove('hidden');
@@ -434,8 +488,14 @@ function buildBuyMenu(){
     }
     html += `</div></div>`;
   }
-  els.buyWeapons.innerHTML = html;
+  els.buyWeapons.innerHTML = html+'<div id="weaponStats"></div>';
+  const describe=w=>{
+    const {h,b,l}=w.dmg[0];
+    $('weaponStats').textContent=w.name+(w.pellets?' · 每发 '+w.pellets+' 弹丸':'')+' · 近距伤害 头 '+h+' / 身 '+b+' / 腿 '+l+' · 弹匣 '+w.mag+' · 每秒 '+(1/w.fi).toFixed(1)+' 发 · 换弹 '+w.rl+' 秒';
+  };
+  describe(curWeapon(p).def.cat==='melee'?WEAPONS[0]:curWeapon(p).def);
   els.buyWeapons.querySelectorAll('.bitem').forEach(el=>{
+    el.onmouseenter=()=>describe(WEAPONS.find(w=>w.id===el.dataset.w));
     el.onclick = ()=>{ if(tryBuyWeapon(el.dataset.w)) buildBuyMenu(); };
     el.oncontextmenu = (e)=>{ e.preventDefault(); if(trySellWeapon(el.dataset.w)) buildBuyMenu(); };
   });
@@ -459,7 +519,7 @@ function buildBuyMenu(){
     const full = ab.n >= d.max;
     const abSellable = ab.boughtRound===m.round && ab.boughtN>0 && ab.n>0;
     rhtml += `<div class="bitem abitem ${full?'owned':p.money<d.cost?'noafford':''} ${abSellable?'sellable':''}" data-ab="${k}">
-      <div class="nm">${abilityIcon(d)}[${k.toUpperCase()}] ${d.name} (${ab.n}/${d.max})</div><div class="pr">¥ ${d.cost}</div></div>`;
+      <div class="nm">${abilityIcon(d)}[${k.toUpperCase()}] ${d.hint} (${ab.n}/${d.max})</div><div class="pr">¥ ${d.cost}</div></div>`;
   }
   rhtml += `</div></div>
   <div class="bcat"><h3>说明</h3>
@@ -486,8 +546,7 @@ function killfeed(killer, victim, weapon, hs){
   const vCls = victim.team==='ally' ? 'v ally' : 'v';
   el.innerHTML = `<span class="${kCls}">${kName}</span><span class="w">${weapon||''}${hs?' <span class="hs">爆头</span>':''}</span><span class="${vCls}">${victim.name}</span>`;
   els.killfeed.appendChild(el);
-  setTimeout(()=>{ el.style.opacity = 0; el.style.transition='opacity .5s'; }, 4200);
-  setTimeout(()=> el.remove(), 4800);
+  el.dataset.expires=G.now+4.8;
   while(els.killfeed.children.length > 6) els.killfeed.firstChild.remove();
 }
 
@@ -495,15 +554,13 @@ let hmT = 0;
 function hitmarker(hs, kill){
   els.hitmarker.style.opacity = 1;
   els.hitmarker.classList.toggle('hs', !!hs);
-  clearTimeout(hmT);
-  hmT = setTimeout(()=> els.hitmarker.style.opacity = 0, kill?220:110);
+  hmT=G.now+(kill?.22:.11);
 }
 
-let vigT = 0;
-function damaged(){
-  els.vignette.style.opacity = .9;
-  clearTimeout(vigT);
-  vigT = setTimeout(()=> els.vignette.style.opacity = 0, 320);
+let vigT=0, damageOrigin=null;
+function damaged(killer){
+  damageOrigin=killer?.pos.clone();
+  vigT=G.now+.46;
 }
 
 let bannerUntil = 0;
@@ -527,9 +584,9 @@ function interactTip(tip, channel, prog){
   els.progWrap.classList.toggle('hidden', !channel);
   if(channel){
     const plant = channel==='plant';
-    const remaining = (1-prog)*(plant?PLANT_SECONDS:DEFUSE_SECONDS);
+    const remaining = (1-prog)*(channel==='revive'?3:plant?PLANT_SECONDS:DEFUSE_SECONDS);
     els.progWrap.classList.toggle('defusing',!plant);
-    els.progLabel.textContent = `${plant?'安放':'拆除'} SPIKE · ${remaining.toFixed(1)} 秒`;
+    els.progLabel.textContent = (channel==='revive'?'扶起队友':plant?'安放 SPIKE':'拆除 SPIKE')+' · '+remaining.toFixed(1)+' 秒';
     els.progBar.style.width = `${clamp(prog,0,1)*100}%`;
   }
 }
@@ -607,22 +664,19 @@ function drawMinimap(){
   const P = pos => [(pos.x+off)*k, (pos.z+off)*k];
   const m = G.match;
 
-  // visible enemies (cache 0.25s)
-  if(G.now - visCache.t > .25){
-    visCache.t = G.now;
-    visCache.list = [];
-    if(G.player?.alive){
-      const pe = eyePos(G.player);
-      for(const e of G.ents){
-        if(e.team!=='enemy' || !e.alive) continue;
-        if(G.now < (e.revealedUntil||0) || !losBlocked(pe, eyePos(e))) visCache.list.push(e);
-      }
-    } else if(!G.player){
-      // 观战模式显示所有存活 AI
-      for(const e of G.ents) if(e.alive) visCache.list.push(e);
-    }
+  if(G.now-visCache.t>.16){
+    visCache.t=G.now;
+    const allies=G.ents.filter(e=>e.team==='ally'&&e.alive&&G.now>=e.flashUntil);
+    visCache.list=G.ents.filter(e=>e.alive&&e.team==='enemy'&&(!G.player || G.now<e.revealedUntil ||
+      allies.some(a=>{
+        const dx=e.pos.x-a.pos.x,dz=e.pos.z-a.pos.z;
+        return (-dx*Math.sin(a.yaw)-dz*Math.cos(a.yaw))>.45*Math.hypot(dx,dz) && !losBlocked(eyePos(a),eyePos(e));
+      })));
   }
-
+  for(const s of G.smokes){
+    const [x,y]=P(s.pos);
+    g.fillStyle='#d3e3f074';g.beginPath();g.arc(x,y,s.r*k,0,7);g.fill();
+  }
   // spike
   if(m && (m.spike.state==='planted' || m.spike.state==='dropped')){
     const [x,y] = P(m.spike.pos);
@@ -631,34 +685,22 @@ function drawMinimap(){
     g.strokeStyle = '#ff4655';
     if(m.spike.state==='planted'){ g.beginPath(); g.arc(x,y,6+Math.sin(G.now*6)*2,0,7); g.stroke(); }
   }
-  // allies
+  const reference=G.player?.alive?G.player:G.observerTarget;
   for(const e of G.ents){
-    if(!e.alive) continue;
-    if(e.team==='ally' && !e.isPlayer){
-      const [x,y] = P(e.pos);
-      g.fillStyle = '#39d0c9';
-      g.beginPath(); g.arc(x,y,3,0,7); g.fill();
+    if(!e.alive || (e.team==='enemy' && !visCache.list.includes(e)))continue;
+    const [x,y]=P(e.pos);
+    g.fillStyle=e.team==='ally'?'#39d0c9':'#ff4655';
+    if(!e.isPlayer){g.beginPath();g.arc(x,y,3,0,7);g.fill();}
+    if(reference && Math.abs(e.pos.y-reference.pos.y)>1){
+      g.font='9px sans-serif';g.fillText(e.pos.y>reference.pos.y?'▲':'▼',x+3,y-2);
     }
-  }
-  // 玩家可见敌人 / 观战全图
-  for(const e of visCache.list){
-    if(!e.alive) continue;
-    const [x,y] = P(e.pos);
-    g.fillStyle = e.team==='ally' ? '#39d0c9' : '#ff4655';
-    g.beginPath(); g.arc(x,y,3,0,7); g.fill();
-  }
-  // 非观战模式仍按常规显示队友
-  if(G.player){
-    for(const e of G.ents){
-      if(!e.alive || e.team!=='ally' || e.isPlayer) continue;
-      const [x,y] = P(e.pos);
-      g.fillStyle = '#39d0c9';
-      g.beginPath(); g.arc(x,y,3,0,7); g.fill();
+    if(m.spike.carrier===e){
+      g.strokeStyle='#ffd575';g.lineWidth=1.5;g.strokeRect(x-5,y-5,10,10);
     }
   }
   // player wedge
   const p = G.player;
-  if(p){
+  if(p?.alive){
     const [x,y] = P(p.pos);
     g.save();
     g.translate(x,y);
@@ -726,7 +768,7 @@ export function updateHUD(){
   // Close the tactical targeter on death or round end.
   if(sMap.open){
     const ph = m.phase;
-    if(!sMap.ent?.alive || (ph!=='live' && ph!=='planted')) closeSmokeMap(false);
+    if(!sMap.ent?.alive || G.now<sMap.ent.suppressedUntil || (ph!=='live' && ph!=='planted')) closeSmokeMap(false);
     else drawSmokeMap();
   }
 
@@ -829,6 +871,26 @@ export function updateHUD(){
   // scope
   const scoped = p.ads && w.def.ads?.scope && p.alive;
   els.scope.classList.toggle('hidden', !scoped);
+  const {ink,len,gap,dot,dynamic}=G.settings;
+  const movement=p.grounded?Math.max(0,Math.hypot(p.vel.x,p.vel.z)-1.1):8;
+  const extra=dynamic?Math.round((movement+playerView.bloom*3.5)*(p.ads?.65:1)):0;
+  els.crosshair.style.setProperty('--ink',ink);
+  els.crosshair.style.setProperty('--len',len+'px');
+  els.crosshair.style.setProperty('--gap',(gap+extra)+'px');
+  els.crosshair.classList.toggle('dot',dot);
+  const r=p.resources, state=p.abilityState;
+  const gauge=({
+    viper:['燃料',r.fuel,100],neon:['滑铲 '+r.slideCharges+' · 能量',r.energy,100],
+    skye:['治疗',r.regrowth,100],astra:['星体',r.stars,4],
+    jett:state.jettDash && ['冲刺秒数',Math.max(0,state.jettDash.until-G.now),7.5],
+  })[p.agent];
+  const text=gauge?gauge[0]+' '+Math.ceil(gauge[1]):'';
+  const resource=$('resource');
+  if(resource.dataset.value!==text){
+    resource.dataset.value=text;
+    resource.textContent=text;
+    if(gauge){const bar=document.createElement('meter');bar.max=gauge[2];bar.value=gauge[1];resource.appendChild(bar);}
+  }
   els.crosshair.style.display = scoped || !p.alive ? 'none' : 'block';
 
   drawMinimap();
@@ -841,11 +903,12 @@ function renderAbilities(p, aDef){
   const parts = [];
   for(const k of ['c','q','e']){
     const ab = p.ab[k];
-    const onCd = k==='e' && G.now < p.abCd.e;
-    const cdTxt = suppressed ? '⊘' : (onCd ? Math.ceil(p.abCd.e - G.now) : '');
-    parts.push({k, def:ab.def, name:ab.def.name, n:ab.n, empty: ab.n<=0||onCd||suppressed, cdTxt});
+    const again=canRecast(p,ab.def.type);
+    const onCd=k==='e' && ab.n===0 && !again && G.now<p.abCd.e;
+    const cdTxt = suppressed ? '⊘' : again ? '↻' : (onCd ? Math.ceil(p.abCd.e - G.now) : '');
+    parts.push({k, def:ab.def, name:ab.def.name, n:ab.n, empty: (ab.n<=0&&!again)||onCd||suppressed, cdTxt});
   }
-  const ultReady = p.ult >= aDef.ultCost;
+  const ultReady = p.ult >= aDef.ultCost || p.weapons.tour?.ammo>0;
   const sig = parts.map(x=>`${x.k}${x.n}${x.empty}${x.cdTxt}`).join()+`x${p.ult}${ultReady}${suppressed}`;
   if(sig===abCache) return;
   abCache = sig;
@@ -869,11 +932,11 @@ function renderTeamBar(){
   } else {
     for(const e of G.ents) if(e.team==='ally' && !e.isPlayer) rows.push({e, enemy:false});
   }
-  const sig = rows.map(r=>`${r.e.name}${r.e.alive}${Math.ceil(r.e.hp)}${r.enemy}`).join();
+  const sig = String(G.match.spike.carrier?.id)+rows.map(r=>`${r.e.name}${r.e.alive}${Math.ceil(r.e.hp)}${r.enemy}`).join();
   if(sig===tbCache) return;
   tbCache = sig;
   els.teamBar.innerHTML = rows.map(({e,enemy})=>
-    `<div class="tm ${e.alive?'':'dead'} ${enemy?'foe':''}"><img src="${AGENTS[e.agent].portrait}" alt=""><span>${e.name}</span>
+    `<div class="tm ${e.alive?'':'dead'} ${enemy?'foe':''}"><img src="${AGENTS[e.agent].portrait}" alt=""><span>${G.match.spike.carrier===e?'◆ ':''}${e.name}</span>
      <span class="hpbar"><i style="width:${e.alive?Math.ceil(e.hp):0}%"></i></span>
      <span class="hp">${e.alive?Math.ceil(e.hp):'☠'}</span></div>`).join('');
 }

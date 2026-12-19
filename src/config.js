@@ -1,4 +1,4 @@
-import { AGENTS as OFFICIAL_AGENTS, AGENT_LIST as OFFICIAL_AGENT_LIST } from './agentCatalog.js';
+import { AGENTS, AGENT_LIST } from './agentCatalog.js';
 
 export const ECONOMY = {
   max: 9000, start: 800, kill: 200, plant: 300, win: 3000,
@@ -30,6 +30,14 @@ export const WEAPONS = [
     dmg:{0:{h:78,b:26,l:22}, 20:{h:66,b:22,l:18}, 50:{h:48,b:16,l:13}},
     spread:{base:1.4,mv:0.8,bloom:1.9}, recoil:{perShot:8,cap:70,wander:1.8,decay:35},
     ads:{fov:60,spread:0.7,mv:0.6,recoil:0.75}, vm:{x:.18,y:-.16,z:-.32,sc:.04,rot:[0,0,.06]}, name:'Classic', alt:false },
+  { id:'shorty', cat:'pistol',cost:300,mag:2,res:6,fi:1/3,rl:1.75,pellets:15,twin:true,
+    dmg:{0:{h:22,b:11,l:9},7:{h:12,b:6,l:5},15:{h:6,b:3,l:2}},
+    spread:{base:4,mv:1,bloom:1},recoil:{perShot:20,cap:120,wander:2,decay:36},
+    ads:{},vm:{x:.18,y:-.15,z:-.32,sc:.04,rot:[0,0,.04]},name:'Shorty',alt:false },
+  { id:'bandit', cat:'pistol',cost:600,mag:8,res:24,fi:1/5.1,rl:1.5,
+    dmg:{0:{h:152,b:39,l:33},10:{h:128,b:39,l:33},30:{h:112,b:34,l:28}},
+    spread:{base:1,mv:.95,bloom:1.8},recoil:{perShot:15,cap:135,wander:2,decay:30},
+    ads:{fov:58,spread:.68,mv:.58,recoil:.75},vm:{x:.18,y:-.15,z:-.34,sc:.04,rot:[0,0,.05]},name:'Bandit',alt:false },
   { id:'ghost',      cat:'pistol', cost:500,mag:15,res:45, fi:0.148,rl:1.8,
     dmg:{0:{h:105,b:30,l:25}, 30:{h:88,b:25,l:21}, 50:{h:74,b:21,l:17}},
     spread:{base:1.1,mv:0.6,bloom:1.6}, recoil:{perShot:9,cap:80,wander:1.6,decay:32},
@@ -61,7 +69,7 @@ export const WEAPONS = [
   { id:'bulldog',    cat:'rifle',  cost:2050,mag:24,res:72, fi:0.105, rl:2.5,
     dmg:{0:{h:115,b:35,l:29}, 30:{h:110,b:33,l:28}, 50:{h:90,b:27,l:22}},
     spread:{base:1.6,mv:1.2,bloom:1.5}, recoil:{perShot:16,cap:180,wander:2.2,decay:30},
-    ads:{fov:56,spread:0.55,mv:0.55,recoil:0.7}, vm:{x:.18,y:-.15,z:-.42,sc:.05,rot:[0,0,.05]}, name:'Bulldog', alt:false },
+    ads:{fov:56,spread:0.55,mv:0.55,recoil:0.7}, vm:{x:.18,y:-.15,z:-.42,sc:.05,rot:[0,0,.05]}, name:'Bulldog', alt:true },
   { id:'guardian',   cat:'rifle',  cost:2250,mag:12,res:36, fi:0.165, rl:2.5,
     dmg:{0:{h:195,b:65,l:49}, 30:{h:185,b:62,l:46}, 50:{h:150,b:50,l:38}},
     spread:{base:0.8,mv:1.5,bloom:2.0}, recoil:{perShot:24,cap:240,wander:3,decay:25},
@@ -74,6 +82,12 @@ export const WEAPONS = [
     dmg:{0:{h:160,b:40,l:34}, 20:{h:160,b:40,l:34}, 50:{h:140,b:35,l:29}},
     spread:{base:1.4,mv:1.3,bloom:1.6}, recoil:{perShot:20,cap:230,wander:2.8,decay:27},
     ads:{fov:58,spread:0.55,mv:0.6,recoil:0.7}, vm:{x:.18,y:-.15,z:-.44,sc:.05,rot:[0,0,.04]}, name:'Vandal', alt:true },
+  { id:'warden',cat:'rifle',cost:2900,mag:18,res:36,fi:1/7,rl:2.5,
+    dmg:{0:{h:200,b:50,l:42}},spread:{base:.85,mv:1.5,bloom:1.9},recoil:{perShot:27,cap:270,wander:3,decay:26},
+    ads:{fov:39,spread:.45,mv:.76,recoil:.7},vm:{x:.18,y:-.14,z:-.47,sc:.05,rot:[0,0,.04]},name:'Warden',alt:true },
+  { id:'outlaw',cat:'sniper',cost:2400,mag:2,res:10,fi:1/2.75,rl:3.8,singleReload:2.3,twin:true,
+    dmg:{0:{h:238,b:140,l:119}},spread:{base:2.2,mv:3,bloom:3},recoil:{perShot:44,cap:260,wander:4,decay:20},
+    ads:{fov:23,spread:.06,mv:.8,recoil:.55,scope:true},vm:{x:.18,y:-.14,z:-.46,sc:.055,rot:[0,0,.035]},name:'Outlaw',alt:false },
   { id:'marshal',    cat:'sniper', cost:950, mag:5, res:15, fi:1.5,  rl:2.4,
     dmg:{0:{h:202,b:101,l:85}, 50:{h:180,b:90,l:76}},
     spread:{base:0.4,mv:3.0,bloom:3.5}, recoil:{perShot:50,cap:300,wander:5,decay:20},
@@ -95,6 +109,10 @@ export const WEAPONS = [
     ads:{fov:0}, vm:{x:.14,y:-.2,z:-.28,sc:.035,rot:[0.6,0,0]}, name:'刀', range:2.6, alt:false },
 ];
 
-export { OFFICIAL_AGENTS as AGENTS, OFFICIAL_AGENT_LIST as AGENT_LIST };
+export { AGENTS, AGENT_LIST };
 export const WS = WEAPONS;
 export const WIDE = id => WEAPONS.find(w=>w.id===id);
+
+export function reloadSeconds(w){
+  return w.def.singleReload && Math.min(w.def.mag-w.ammo,w.reserve)===1 ? w.def.singleReload : w.def.rl;
+}

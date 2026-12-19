@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { G } from '../src/state.js?v=31';
+import { G } from '../src/state.js';
 import { V3 } from '../src/utils.js';
-import { makeEnt, applyDamage } from '../src/combat.js?v=31';
-import { initAbilities, updateDeployables, buyAbility } from '../src/abilities.js?v=31';
-import { initBotAI, updateBots } from '../src/bots.js?v=31';
-import { tryBuyWeapon, trySellWeapon, tryBuyArmor, trySellArmor } from '../src/game.js?v=31';
+import { makeEnt, applyDamage } from '../src/combat.js';
+import { initAbilities, updateDeployables, buyAbility } from '../src/abilities.js';
+import { initBotAI, updateBots } from '../src/bots.js';
+import { tryBuyWeapon, trySellWeapon, tryBuyArmor, trySellArmor } from '../src/game.js';
 
 function setup(agent='astra'){
   G.match={round:1,phase:'buy',allySide:'atk',score:{ally:0,enemy:0},spike:{state:'carried'}};

@@ -1,14 +1,14 @@
 import * as THREE from 'three';
-import { G } from './state.js?v=31';
-import { V3, rayAABB, raySphere, segHitsSphere, clamp, gauss, rand } from './utils.js?v=31';
-import { WIDE } from './config.js?v=31';
-import { WORLD } from './mapData.js?v=31';
-import { colQuery } from './map.js?v=31';
+import { G } from './state.js';
+import { V3, rayAABB, raySphere, segHitsSphere, clamp, gauss, rand } from './utils.js';
+import { WIDE } from './config.js';
+import { WORLD } from './mapData.js';
+import { colQuery } from './map.js';
 const LIM = WORLD/2 - .5;
-import { tracer, impactFX, bloodFX, muzzleFX, addMesh, spawnDrop } from './effects.js?v=31';
-import { sfx } from './audio.js?v=31';
+import { tracer, impactFX, bloodFX, muzzleFX, addMesh, spawnDrop } from './effects.js';
+import { sfx } from './audio.js';
 import { damageUtility } from './abilityRuntime.js';
-import { consumeIsoShield, handleAgentKill, recordAgentDeath, resolveAgentFatality } from './agentMechanics.js?v=31';
+import { consumeIsoShield, handleAgentKill, recordAgentDeath, resolveAgentFatality } from './agentMechanics.js';
 
 let nextId = 1;
 
@@ -102,11 +102,26 @@ function headroomClear(p, r, h, topY){
 }
 export function moveEntity(ent, dt){
   const r = .38, h = ent.crouch ? 1.3 : 1.75;
-  const p = ent.pos;
+  const p = ent.pos, a=ent.abilityState;
+  if(G.now<a?.gravnetUntil){ent.crouch=true;ent.vel.y=Math.min(ent.vel.y,0);}
+  const tie=a?.tether;
+  if(tie && G.now<tie.until){
+    const dx=tie.pos.x-p.x,dz=tie.pos.z-p.z,dist=Math.hypot(dx,dz);
+    if(dist>.01){
+      const pull=tie.pull?Math.min(dist*3,7):Math.max(0,dist-2.5)*7;
+      const outward=Math.min(0,(ent.vel.x*dx+ent.vel.z*dz)/dist);
+      if(tie.pull||dist>2.5){
+        ent.vel.x+=(pull-outward)*dx/dist;
+        ent.vel.z+=(pull-outward)*dz/dist;
+      }
+    }
+  }
   p.x += ent.vel.x * dt; collideAxis(ent,'x',r,h);
   p.z += ent.vel.z * dt; collideAxis(ent,'z',r,h);
   // vertical
-  ent.vel.y -= 19 * dt;
+  if(G.now<a?.lift?.until && !(G.now<a.gravnetUntil)){
+    ent.vel.y=clamp((a.lift.height-p.y)*7,0,8);
+  }else ent.vel.y -= 19 * dt;
   if(ent.glide && ent.vel.y < -2) ent.vel.y = -2;   // Jett被动：滞空滑翔
   p.y += ent.vel.y * dt;
   const rising = ent.vel.y > 0;
@@ -145,7 +160,7 @@ export function hitSpheres(ent){
   return _hs;
 }
 
-export function rayWalls(o, dir, maxD){
+export function rayWalls(o, dir, maxD, skip=null){
   let best = maxD;
   for(const b of G.dynColliders){ const d = rayAABB(o,dir,b,best); if(d<best) best = d; }
   // 静态碰撞体：沿射线分段查询空间网格（长弹道也只访问路径附近的桶）
@@ -154,14 +169,23 @@ export function rayWalls(o, dir, maxD){
     const t2 = Math.min(t+CH, maxD);
     const x1=o.x+dir.x*t, z1=o.z+dir.z*t, x2=o.x+dir.x*t2, z2=o.z+dir.z*t2;
     const list = colQuery(Math.min(x1,x2)-1, Math.min(z1,z2)-1, Math.max(x1,x2)+1, Math.max(z1,z2)+1);
-    for(const b of list){ const d = rayAABB(o,dir,b,best); if(d<best) best = d; }
+    for(const b of list){ if(b===skip)continue; const d = rayAABB(o,dir,b,best); if(d<best) best = d; }
     if(best <= t2) break;
   }
   return best;
 }
 
-export function traceRay(o, dir, maxD, ignore){
-  const wallD = rayWalls(o, dir, maxD);
+export function traceRay(o, dir, maxD, ignore, pierce=false){
+  let wallD=rayWalls(o,dir,maxD), through=false;
+  const entry=wallD;
+  if(pierce && wallD<maxD){
+    const x=o.x+dir.x*wallD,z=o.z+dir.z*wallD;
+    const box=colQuery(x-.1,z-.1,x+.1,z+.1).find(b=>b.wood && Math.abs(rayAABB(o,dir,b,maxD)-wallD)<.001);
+    if(box){
+      const next=rayWalls(o,dir,maxD,box);
+      if(next>wallD+.001){through=true;wallD=next;}
+    }
+  }
   let hitEnt = null, part = null, best = wallD;
   for(const e of G.ents){
     if(e === ignore || !e.alive) continue;
@@ -170,7 +194,7 @@ export function traceRay(o, dir, maxD, ignore){
       if(d < best){ best = d; hitEnt = e; part = s.part; }
     }
   }
-  return { dist: best, ent: hitEnt, part, wall: hitEnt===null && wallD < maxD };
+  return { dist: best, ent: hitEnt, part, through:through && best>entry, wall: hitEnt===null && wallD < maxD };
 }
 
 export function losBlocked(a, b){
@@ -185,19 +209,23 @@ export function losBlocked(a, b){
 // ---------- damage ----------
 export function applyDamage(target, dmg, killer, weaponName, part){
   if(!target.alive || G.match?.phase==='end' || G.match?.phase==='over') return;
-  if(killer && killer !== target && killer.team === target.team) return;   // 友伤关闭
-  if(dmg>0&&consumeIsoShield(target)){if(target.isPlayer)G.hooks.hudMsg?.('Double Tap shield blocked the hit');return;}
+  if(killer && killer !== target && killer.team === target.team) return;
+  const duel=target.abilityState?.duel, attacking=killer?.abilityState?.duel;
+  if((duel?.target.alive && G.now<duel.until && killer!==duel.target) ||
+     (attacking?.target.alive && G.now<attacking.until && target!==attacking.target))return;
+  if(G.now<target.abilityState?.dismissUntil)return;
+  if(dmg>0&&consumeIsoShield(target)){if(target.isPlayer)G.hooks.hudMsg?.('护盾已抵挡伤害');return;}
   if(G.now<(target.abilityState?.vulnerableUntil||0))dmg*=2;
   if(target.resistUntil > G.now) dmg *= .55;
-  const absorb = Math.min(target.armor, dmg * .66);
+  const absorb = Math.min(target.armor, Math.round(dmg*.66));
   const hpBefore = target.hp;
-  target.armor -= Math.floor(absorb);
+  target.armor -= absorb;
   target.hp -= Math.round(dmg - absorb);
   target.lastDamaged = G.now;
   // 战斗报告（无畏契约式）：记录玩家给予/承受伤害
   const R = G.report;
   if(R && killer && killer !== target){
-    const applied = Math.round(hpBefore - Math.max(0, target.hp));
+    const applied = Math.round(absorb+hpBefore-Math.max(0,target.hp));
     if(killer.isPlayer && !target.isPlayer){
       const r = R.dealt[target.id] || (R.dealt[target.id] = {name:target.name, agent:target.agent, dmg:0, hits:0, killed:false});
       r.dmg += applied; r.hits++;
@@ -291,7 +319,11 @@ export function fireShot(shooter, baseDir, def, spreadRad, opts={}){
     const a = rr*Math.cos(th) + (opts.yawOff||0);
     const b = rr*Math.sin(th) + (opts.pitchOff||0);
     const dir = V3().copy(baseDir).addScaledVector(right, a).addScaledVector(up, b).normalize();
-    const hit = traceRay(origin, dir, 200, shooter);
+    const hit = traceRay(origin,dir,200,shooter,['rifle','sniper','heavy'].includes(def.cat));
+    if(hit.wall){
+      const piece=G.dynColliders.find(b=>b.hp>0 && Math.abs(rayAABB(origin,dir,b,200)-hit.dist)<.001);
+      if(piece)piece.hp-=def.dmg?.[0]?.b||30;
+    }
     let end = V3().copy(origin).addScaledVector(dir, hit.dist);
     // 哨戒炮塔受击（挡在弹道上时优先命中）
     let tHit = null;
@@ -336,7 +368,7 @@ export function fireShot(shooter, baseDir, def, spreadRad, opts={}){
       const dmg = hit.part==='h' ? row.h : hit.part==='b' ? row.b : row.l;
       if(hit.part==='h') hs = true;
       bloodFX(end);
-      applyDamage(hit.ent, dmg, shooter, def.name, hit.part);
+      applyDamage(hit.ent,hit.through?Math.round(dmg*.55):dmg,shooter,def.name,hit.part);
     } else if(corpse){
       bloodFX(end);
     } else if(hit.dist < 200){
@@ -350,7 +382,7 @@ export function fireShot(shooter, baseDir, def, spreadRad, opts={}){
   }
   muzzleFX(V3().copy(origin).addScaledVector(baseDir, .9));
   const d = G.player && !shooter.isPlayer ? origin.distanceTo(G.player.pos) : 0;
-  sfx.shot(opts.sndCat || def.cat, d);
+  sfx.shot(opts.sndCat || def.cat, d, origin);
   G.hooks.noise?.(shooter.pos, shooter);
   shooter.lastShotAt = G.now;
 }
@@ -373,7 +405,7 @@ export function meleeAttack(ent, heavy){
 }
 
 // ---------- bot body ----------
-import { AGENTS } from './config.js?v=31';
+import { AGENTS } from './config.js';
 const teamColors = { ally:{head:0x3fb3ad, trim:0x2f8f8a}, enemy:{head:0xd04555, trim:0xb03040} };
 export function buildBody(ent){
   const g = new THREE.Group();

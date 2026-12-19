@@ -1,16 +1,16 @@
-import { G } from './state.js?v=31';
-import { V3, dist2d, yawTo, pitchTo, angDiff, clamp, rand, pick, gauss, deg, dirFromYawPitch } from './utils.js?v=31';
-import { curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyePos, losBlocked, updateBodyPose, rayWalls } from './combat.js?v=31';
-import { findPath, inSite, nearestWp, pathClear, snapToNav, navDistance, atNavGoal } from './map.js?v=31';
-import { useAbility, botCast } from './abilities.js?v=31';
-import { removeDrop } from './effects.js?v=31';
-import { sfx } from './audio.js?v=31';
-import { AGENTS } from './config.js?v=31';
+import { G } from './state.js';
+import { V3, dist2d, yawTo, pitchTo, angDiff, clamp, rand, pick, gauss, deg, dirFromYawPitch } from './utils.js';
+import { curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyePos, losBlocked, updateBodyPose, rayWalls } from './combat.js';
+import { sameFloor, findPath, inSite, nearestWp, pathClear, snapToNav, navDistance, atNavGoal } from './map.js';
+import { useAbility, botCast } from './abilities.js';
+import { removeDrop } from './effects.js';
+import { sfx } from './audio.js';
+import { AGENTS, reloadSeconds } from './config.js';
 import {
   assignTeamRole, updateContactMemory, scoreTarget, isReloadSafe,
   tradeSpacing, shouldGroupForRetake, scoreCover, reserveApproachLane,
   chooseUtilityIntent,
-} from './botTactics.js?v=31';
+} from './botTactics.js';
 
 const THINK_DT = .12;
 
@@ -125,6 +125,8 @@ function weaponUpkeep(bot){
     }
   }
   const a = bot.ai;
+  const disabled=G.now<bot.abilityState.primaryDisabledUntil;
+  if(disabled && bot.slot==='primary')bot.slot='secondary';
   if(a.target) return;
   // 空闲时机装填：脱战 1.6s 且弹匣不满
   const w = curWeapon(bot);
@@ -134,16 +136,17 @@ function weaponUpkeep(bot){
     allyCovering:allyCovering(bot),distanceToThreat:memoryThreat?navDistance(bot.pos,memoryThreat):Infinity});
   if(w.def.cat!=='melee' && !w.reloadEnd && w.reserve>0 && w.ammo < w.def.mag*.55 &&
      G.now - bot.lastShotAt > 1.6 && reloadSafe){
-    w.reloadEnd = G.now + w.def.rl;
+    w.reloadEnd = G.now + reloadSeconds(w);
   }
   // 有弹药的更强武器优先：切回主武器 / 副武器
   const pri = bot.weapons.primary, sec = bot.weapons.secondary;
-  if(bot.slot!=='primary' && pri && (pri.ammo>0 || pri.reserve>0)) bot.slot = 'primary';
+  if(!disabled && bot.slot!=='primary' && pri && (pri.ammo>0 || pri.reserve>0)) bot.slot = 'primary';
   else if(bot.slot==='knife' && sec && (sec.ammo>0 || sec.reserve>0)) bot.slot = 'secondary';
 }
 
 // ---------- 感知 ----------
 function findTarget(bot){
+  if(bot.abilityState.duel?.until>G.now && bot.abilityState.duel.target.alive && !losBlocked(eyePos(bot),eyePos(bot.abilityState.duel.target)))return bot.abilityState.duel.target;
   if(G.now < (bot.flashUntil||0) || G.now < bot.ai.disengageUntil) return null;
   const eye = eyePos(bot);
   let best = null, bestScore = -Infinity;
@@ -189,7 +192,8 @@ function setPath(bot, dest, alternate=false){
   }
   a.pathI = 0;
   a.repathT = G.now + 3.5;
-  a.wdBest = Infinity;       // 进度看门狗：最近的最好目标距离
+  a.wdBest = Infinity;
+  // 进度看门狗：最近的最好目标距离
   a.wdAt = G.now;
   return true;
 }
@@ -301,9 +305,9 @@ function followPath(bot, dt, sprint=true){
   bot.vel.x = mx * spd;
   bot.vel.z = mz * spd;
   bot.stepAcc += spd*dt;
-  if(bot.stepAcc > 2.8){
+  if(bot.stepAcc > 2.8 && !bot.walking && !bot.crouch){
     bot.stepAcc = 0;
-    if(G.player?.alive) sfx.step(dist2d(bot.pos, G.player.pos));
+    if(G.player?.alive) sfx.step(dist2d(bot.pos,G.player.pos),false,bot.pos);
     G.hooks.noise?.(bot.pos, bot);
   }
   return false;
@@ -323,7 +327,7 @@ function stuckCheck(bot, dt){
     a.lastGoalDist = gd;
   }
 
-  if(intent && moved < .12 && progress < .02){
+  if(intent && moved < speed*dt*.24 && progress < .6*dt){
     a.stuckT += dt;
     // 分级脱困
     if(a.stuckT > .4 && (!a.sideUntil || G.now > a.sideUntil + .4)){
@@ -363,6 +367,19 @@ function stuckCheck(bot, dt){
 }
 
 // ---------- 交火 ----------
+function blindMove(bot,dt){
+    const a=bot.ai,w=curWeapon(bot);
+    a.strafeT -= dt;
+    if(a.strafeT<=0){ a.strafeT=rand(.3,.6); a.strafeDir = Math.random()<.5?-1:1; }
+    const px = Math.cos(bot.yaw), pz = -Math.sin(bot.yaw);
+    const spd = moveSpeed(bot)*.8;
+    bot.vel.x = px*a.strafeDir*spd; bot.vel.z = pz*a.strafeDir*spd;
+    if(G.now>=w.nextFire && !w.reloadEnd && Math.random()<dt && w.ammo>0 && w.def.cat!=='melee'){
+      w.nextFire=G.now+w.def.fi;w.ammo--;fireShot(bot, dirFromYawPitch(bot.yaw+gauss()*.5, gauss()*.2), w.def, deg(6));
+    }
+    return;
+  }
+
 function combatUpdate(bot, dt){
   const a = bot.ai;
   a.wdAt = G.now;              // 战斗不算卡死
@@ -370,7 +387,6 @@ function combatUpdate(bot, dt){
   const t = a.target;
   const w = curWeapon(bot);
   const d = dist2d(bot.pos, t.pos);
-  const blinded = G.now < (bot.flashUntil||0);
 
   // 拼刀：没有任何子弹时持刀直冲目标
   if(w.def.cat==='melee' && bot.knifeUlt<=0){
@@ -388,18 +404,6 @@ function combatUpdate(bot, dt){
     if(d < 2.1 && G.now >= w.nextFire){
       w.nextFire = G.now + .75;
       meleeAttack(bot, Math.random()<.3);
-    }
-    return;
-  }
-
-  if(blinded){
-    a.strafeT -= dt;
-    if(a.strafeT<=0){ a.strafeT=rand(.3,.6); a.strafeDir = Math.random()<.5?-1:1; }
-    const px = Math.cos(bot.yaw), pz = -Math.sin(bot.yaw);
-    const spd = moveSpeed(bot)*.8;
-    bot.vel.x = px*a.strafeDir*spd; bot.vel.z = pz*a.strafeDir*spd;
-    if(Math.random()<.02 && w.ammo>0 && w.def.cat!=='melee'){
-      w.ammo--; fireShot(bot, dirFromYawPitch(bot.yaw+gauss()*.5, gauss()*.2), w.def, deg(6));
     }
     return;
   }
@@ -473,7 +477,7 @@ function combatUpdate(bot, dt){
       allyCovering:allyCovering(bot,t),distanceToThreat:d});
     // 敌人近：快速切副武器保命，而不是站着换弹
     if(d < 22 && bot.slot==='primary' && sec && sec.ammo>0){ bot.slot='secondary'; }
-    else if(w.reserve>0 && reloadSafe){ w.reloadEnd = G.now + w.def.rl; }
+    else if(w.reserve>0 && reloadSafe){ w.reloadEnd = G.now + reloadSeconds(w); }
     else if(w.reserve>0){
       const cover = chooseCoverGoal(bot,t.pos);
       if(cover){
@@ -486,7 +490,7 @@ function combatUpdate(bot, dt){
     else { bot.slot='knife'; }   // 全空：拔刀拼命
   }
 
-  if(G.now < a.reactAt || w.reloadEnd) return;
+  if(G.now < a.reactAt || w.reloadEnd || G.now<bot.abilityState.dismissUntil) return;
   if(G.now >= w.nextFire && w.ammo > 0){
     if(a.burstLeft <= 0){
       if(G.now < a.burstPause) return;
@@ -497,6 +501,7 @@ function combatUpdate(bot, dt){
     a.burstLeft--;
     if(a.burstLeft<=0) a.burstPause = G.now + rand(.12, .45 - .18*D());
     w.ammo--;
+    if(w.id==='headhunter')bot.ab.q.n=w.ammo;
     if(bot.knifeUlt > 0) bot.knifeUlt--;
     w.nextFire = G.now + w.def.fi * rand(1,1.12) * (G.now < bot.stimUntil ? .85 : 1);
     const meMoving = Math.hypot(bot.vel.x,bot.vel.z) > 1.5;
@@ -507,20 +512,13 @@ function combatUpdate(bot, dt){
 }
 
 // ---------- 技能算法 ----------
-function tryGate(a, key, cd=5){
-  if(G.now < a.abGate) return false;
-  a.abGate = G.now + cd;
+export function tryBotCast(bot,key,point,target,cd=5){
+  const a=bot.ai;
+  if(G.now<a.abGate || bot.channel || !botCast(bot,key,point||bot.pos,target))return false;
+  a.abGate=G.now+cd;
   return true;
 }
-function nearestChokeTo(pos){
-  let best = null, bd = Infinity;
-  for(const k of Object.keys(G.map.chokes||{})){
-    const c = G.map.chokes[k];
-    const d = Math.hypot(pos.x-c[0], pos.z-c[1]);
-    if(d < bd){ bd = d; best = V3(c[0],0,c[1]); }
-  }
-  return bd < 30 ? best : null;
-}
+
 const pushing = a => a.state==='advance' || a.state==='execute';
 // 佯攻可用的造势技能（丢向假点入口制造动静）
 const FAKE_UTIL = new Set(['flash','shock','molly','nade','bignade','fragNade','acidPool','suppressNade',
@@ -528,12 +526,13 @@ const FAKE_UTIL = new Set(['flash','shock','molly','nade','bignade','fragNade','
 
 function genericBotAbilities(bot, context){
   const { inCombat, hurt, safeTime, executing, enemyChanneling, target, spike, tacticalIntent } = context;
-  const aim = target?.pos || enemyChanneling?.pos || (executing ? bot.ai.goal : null) || spike?.pos || bot.ai.lastSeenPos;
+  const aim=enemyChanneling?.pos || target?.pos || (spike?.state==='planted'?spike.pos:null) ||
+    (G.now-bot.ai.lastSeenAt<3?bot.ai.lastSeenPos:null) || bot.ai.goal || bot.pos;
   for(const key of ['x','e','q','c']){
     const slot=bot.ab[key],ability=slot?.def;
-    if(!ability)continue;
+    if(!ability || ['heal','rez','smokeSky','jettTailwind','reynaDevour','reynaDismiss','toxicSmoke','toxicWall','hotHands','cloveRevive'].includes(ability.type))continue;
     if(key==='x'&&bot.ult<AGENTS[bot.agent].ultCost)continue;
-    if(key!=='x'&&(slot.n<=0||(key==='e'&&G.now<bot.abCd.e)))continue;
+    if(key!=='x' && slot.n<=0)continue;
     let should=false;
     switch(ability.intent){
       case 'heal': should=hurt&&safeTime;break;
@@ -545,14 +544,13 @@ function genericBotAbilities(bot, context){
       case 'ultimate': should=inCombat||executing||!!enemyChanneling;break;
       case 'control': case 'damage': case 'entry': should=inCombat||executing||!!enemyChanneling;break;
     }
-    if(!should||!tryGate(bot.ai,key,key==='x'?10:5))continue;
-    if(aim)bot.yaw=yawTo(bot.pos,aim);
-    if(botCast(bot,key,aim||bot.pos,target))return true;
+    if(should && tryBotCast(bot,key,aim,target,key==='x'?10:5))return true;
   }
   return false;
 }
 
-function botAbilities(bot){
+export function botAbilities(bot){
+  if(bot.channel || G.now<bot.ai.abGate || G.now<bot.flashUntil)return;
   const a = bot.ai, m = G.match, side = sideOf(bot);
   const t = a.target;
   const sp = m.spike;
@@ -578,347 +576,89 @@ function botAbilities(bot){
     contactConfidence:a.contactMemory?.confidence||0,executing,
     dangerousSightline:executing&&!!a.goal&&!pathClear(eyePos(bot),V3(a.goal.x,a.goal.y+1.4,a.goal.z),.1)});
 
+  const cast=(key,point,target,cd)=>tryBotCast(bot,key,point,target,cd);
+  const post=a.hold && atNavGoal(bot.pos,a.hold,3);
+  const site=m.plan.site, plant=G.map.sites[site].plant;
+  const entry=G.map.chokes?.[site] || plant;
+  const choke=V3(entry[0],entry[2]||0,entry[1]);
+  const assault=executing || (pushing(a)&&dist2d(bot.pos,choke)<26) || (side==='def' && sp.state==='planted');
+  const point=enemyChanneling?.pos || t?.pos || (sp.state==='planted'?sp.pos:choke);
+  const closeToSite=dist2d(bot.pos,choke)<30;
+  const recent=G.now-a.lastSeenAt<2;
+  const allies=G.ents.filter(e=>e.team===bot.team&&e.alive&&!e.channel&&e.pos.distanceTo(bot.pos)<14);
+  const patient=allies.filter(e=>e.hp<76 && e.healQueue<=0 && (e===bot || !losBlocked(eyePos(bot),eyePos(e)))).sort((x,y)=>x.hp-y.hp)[0];
   switch(bot.agent){
-    case 'fengying': {
-      if(hurt && inCombat && bot.ab.e.n>0 && tryGate(a,'e',8)) useAbility(bot,'e');
-      if(inCombat && bot.ult>=7 && !bot.weapons.primary && tryGate(a,'x',10)) useAbility(bot,'x');
-      if(bot.channel==='plant' && bot.ab.c.n>0 && tryGate(a,'c',10)) botCast(bot,'c', bot.pos);
+    case 'sage':
+      if(!inCombat && G.corpses.some(c=>c.ent.team===bot.team && !c.ent.alive && c.pos.distanceTo(bot.pos)<9) && cast('x'))return;
+      if(patient && cast('e',patient.pos,patient))return;
+      if(t && dist2d(t.pos,bot.pos)<22 && cast('q',t.pos))return;
+      break;
+    case 'omen': case 'brimstone': {
+      const smokes=G.map.smokePoints?.[site];
+      if(enemyChanneling && bot.agent==='brimstone' && (cast('x',point)||cast('q',point)))return;
+      if((assault || (post&&recent)) && smokes?.length){
+        const index=a.flags.smokeIndex||0;
+        const raw=smokes[index%smokes.length], pos=V3(raw[0],raw[2]||0,raw[1]);
+        if(!G.smokes.some(s=>dist2d(s.pos,pos)<3) && cast('e',pos,null,4)){a.flags.smokeIndex=index+1;return;}
+      }
+      if(bot.agent==='omen' && assault && closeToSite && cast('q',point))return;
       break;
     }
-    case 'lieyan': {
-      if(side==='atk' && executing && a.goal && bot.ab.q.n>0 && !a.flags.entryFlash && tryGate(a,'q',4)){
-        a.flags.entryFlash = true;
-        botCast(bot,'q', a.goal);
+    case 'killjoy': case 'cypher': case 'deadlock': case 'veto': case 'vyse':
+      if(post && !inCombat){
+        const keys={killjoy:['e','q','c'],cypher:['c','e'],deadlock:['q','e'],veto:['e'],vyse:['q','e']};
+        const approach=a.holdLook||point;
+        const goal=bot.pos.clone().lerp(approach,Math.min(1,4/Math.max(1,bot.pos.distanceTo(approach))));
+        bot.yaw=yawTo(bot.pos,approach);
+        for(const key of keys[bot.agent])if(cast(key,goal,null,3))return;
       }
-      if(!inCombat && G.now-a.lastSeenAt < 2 && a.state==='hunt' && bot.ab.q.n>0 && tryGate(a,'q',8))
-        botCast(bot,'q', a.lastSeenPos);
-      if(side==='def' && sp.state==='planted' && dist2d(bot.pos,sp.pos)<18 && bot.ab.q.n>0 && !a.flags.retakeFlash && tryGate(a,'q',6)){
-        a.flags.retakeFlash = true;
-        botCast(bot,'q', sp.pos);
-      }
-      if(side==='def' && inCombat && dist2d(bot.pos,t.pos)<18 && bot.ab.c.n>0 && !a.flags.fw && tryGate(a,'c',10)){
-        a.flags.fw = true;
-        bot.yaw = yawTo(bot.pos, t.pos);
-        useAbility(bot,'c');
-      }
-      if(bot.hp<60 && !inCombat && safeTime && bot.ab.e.n>0 && tryGate(a,'e',6)){
-        botCast(bot,'e', V3(bot.pos.x, 0, bot.pos.z));   // 火热双手丢脚下回血
-      }
-      if(bot.hp<35 && inCombat && bot.ult>=7 && tryGate(a,'x',10)) useAbility(bot,'x');
       break;
-    }
-    case 'tianqiong': {
-      if(bot.ab.q.n>0 && tryGate(a,'q',14)){
-        const pushingNow = side==='atk' && executing;
-        const holdingSpike = side==='def' && sp.state==='planted' && dist2d(bot.pos,sp.pos)<14;
-        if(pushingNow || holdingSpike || (inCombat && G.now>bot.stimUntil)) useAbility(bot,'q');
+    case 'jett':
+      if(bot.abilityState.jettDash){
+        if(G.now-bot.abilityState.jettDash.primedAt>.18)cast('e',point);
+        return;
       }
-      if(side==='atk' && (executing || (pushing(a) && a.goal && dist2d(bot.pos,a.goal)<28)) && bot.ab.e.n>0 && !a.flags.execSmoke && tryGate(a,'e',4)){
-        a.flags.execSmoke = true;
-        const pts = (G.map.smokePoints[m.plan.site]||[]).slice(0, Math.max(1,bot.ab.e.n));
-        for(const pt of pts) botCast(bot,'e', V3(pt[0],0,pt[1]));
+      if((hurt&&inCombat || executing&&closeToSite) && bot.ab.e.n>0){
+        cast('e',point);
+        if(bot.abilityState.jettDash)return;
       }
-      if(side==='def' && !a.flags.defOpenSmoke && a.hold && G.now - m.liveStart > 2 && G.now - m.liveStart < 10 && bot.ab.e.n>0){
-        a.flags.defOpenSmoke = true;
-        const ch = nearestChokeTo(a.hold);
-        if(ch) botCast(bot,'e', ch);
-      }
-      if(enemyChanneling && sp.state==='planted'){
-        if(bot.ult>=8 && tryGate(a,'x',8)) botCast(bot,'x', sp.pos);
-        else if(bot.ab.c.n>0 && tryGate(a,'c',8)) botCast(bot,'c', sp.pos);
-      }
-      if(enemyChanneling && sp.state==='carried' && bot.ab.c.n>0 && tryGate(a,'c',8))
-        botCast(bot,'c', enemyChanneling.pos);
       break;
-    }
-    case 'anmu': {
-      if(side==='atk' && (executing || (pushing(a) && a.goal && dist2d(bot.pos,a.goal)<28)) && bot.ab.e.n>0 && G.now>bot.abCd.e && !a.flags.execSmoke && tryGate(a,'e',4)){
-        a.flags.execSmoke = true;
-        const pts = (G.map.smokePoints[m.plan.site]||[]).slice(0,1);
-        for(const pt of pts) botCast(bot,'e', V3(pt[0],0,pt[1]));
-      }
-      if(side==='def' && !a.flags.defOpenSmoke && a.hold && G.now - m.liveStart > 2 && G.now - m.liveStart < 10 && bot.ab.e.n>0 && G.now>bot.abCd.e){
-        a.flags.defOpenSmoke = true;
-        const ch = nearestChokeTo(a.hold);
-        if(ch) botCast(bot,'e', ch);
-      }
-      if(hurt && inCombat && bot.ab.c.n>0 && tryGate(a,'c',8)){
-        bot.yaw += Math.PI;
-        useAbility(bot,'c');
-        bot.yaw -= Math.PI;
-      }
-      if(side==='atk' && executing && a.goal && dist2d(bot.pos,a.goal)<18 && bot.ab.q.n>0 && !a.flags.para && tryGate(a,'q',6)){
-        a.flags.para = true;
-        botCast(bot,'q', a.goal);
-      }
-      if(side==='def' && sp.state==='planted' && dist2d(bot.pos,sp.pos)<16 && bot.ab.q.n>0 && tryGate(a,'q',10))
-        botCast(bot,'q', sp.pos);
+    case 'phoenix':
+      if(hurt && !inCombat && safeTime && cast('e',bot.pos))return;
+      if((assault||inCombat) && cast('q',point))return;
       break;
-    }
-    case 'lieying': {
-      if(bot.ab.e.n>0 && G.now>bot.abCd.e && !a.flags.recon && pushing(a) && tryGate(a,'e',5)){
-        a.flags.recon = true;
-        const site = G.map.sites[m.plan.site];
-        botCast(bot,'e', V3(site.plant[0],0,site.plant[1]));
-      }
-      if(bot.ab.c.n>0 && tryGate(a,'c',8)){
-        const nearGoal = a.state==='execute' && a.goal && dist2d(bot.pos,a.goal)<20;
-        const retaking = side==='def' && sp.state==='planted' && dist2d(bot.pos,sp.pos)<24;
-        if(nearGoal || retaking){
-          const dest = nearGoal ? a.goal : sp.pos;
-          bot.yaw = yawTo(bot.pos, dest);
-          useAbility(bot,'c');   // 放出侦察机
-        }
-      }
-      if(enemyChanneling && bot.ab.q.n>0 && tryGate(a,'q',6)) botCast(bot,'q', enemyChanneling.pos);
-      if(bot.ult>=8){
-        const revealed = G.ents.find(e=>e.alive && e.team!==bot.team && G.now<(e.revealedUntil||0));
-        if(revealed && tryGate(a,'x',6)) botCast(bot,'x', revealed.pos, revealed);
+    case 'reyna':
+      if(bot.resources.soulOrbs.some(o=>o.until>G.now) && cast(bot.hp<75?'q':'e',bot.pos))return;
+      break;
+    case 'viper': {
+      const on=inCombat||assault||recent;
+      for(const [key,type] of [['e','toxicWall'],['q','toxicSmoke']]){
+        const item=bot.abilityState[type];
+        if(item && item.active!==on && (!on || bot.resources.fuel>40)){useAbility(bot,key);return;}
+        if(!item && on && bot.resources.fuel>30 && cast(key,point))return;
       }
       break;
     }
-    case 'shengyu': {
-      if(bot.ab.e.n>0 && G.now>bot.abCd.e && !inCombat && safeTime){
-        let target = null;
-        for(const e of G.ents) if(e.alive && e.team===bot.team && e.hp<60 && dist2d(e.pos,bot.pos)<12)
-          if(!target || e.hp < target.hp) target = e;
-        if(!target && bot.hp < 65) target = bot;
-        if(target && tryGate(a,'e',5)) botCast(bot,'e', null, target);
-      }
-      if(bot.channel==='plant' && bot.ab.c.n>0 && tryGate(a,'c',10)) useAbility(bot,'c');
-      if(side==='def' && inCombat && dist2d(bot.pos,t.pos)<24 && bot.ab.q.n>0 && tryGate(a,'q',10))
-        botCast(bot,'q', t.pos);
-      if(bot.ult>=8 && !inCombat && safeTime){
-        const corpse = G.corpses.find(c=>c.ent.team===bot.team && !c.ent.alive && dist2d(c.pos,bot.pos)<8);
-        if(corpse && tryGate(a,'x',5)) useAbility(bot,'x');
-      }
+    case 'skye': if(!inCombat && patient && patient!==bot && cast('c',patient.pos,patient))return;break;
+    case 'miks': if(patient && patient!==bot && cast('q',patient.pos,patient))return;break;
+    case 'breach': case 'kayo': case 'sova': case 'fade': case 'tejo': case 'raze':
+      if(enemyChanneling && cast(({sova:'q',tejo:'e',raze:'e'})[bot.agent]||'c',point))return;
+      if(assault && closeToSite && cast('e',point))return;
       break;
-    }
-    case 'leiyi': {
-      if(side==='atk' && executing && a.goal && bot.ab.e.n>0 && !a.flags.execNade && tryGate(a,'e',4)){
-        a.flags.execNade = true;
-        botCast(bot,'e', a.goal);
-      }
-      if(!inCombat && G.now-a.lastSeenAt < 2 && a.state==='hunt' && bot.ab.c.n>0 && tryGate(a,'c',7)){
-        bot.yaw = yawTo(bot.pos, a.lastSeenPos);
-        useAbility(bot,'c');   // 放出轰轰机器人追击
-      }
-      if(enemyChanneling && bot.ab.e.n>0 && tryGate(a,'e',6)) botCast(bot,'e', enemyChanneling.pos);
-      if(bot.ult>=8 && inCombat && dist2d(bot.pos,t.pos)>8 && dist2d(bot.pos,t.pos)<30 && tryGate(a,'x',10))
-        botCast(bot,'x', eyePos(t), t);
+    case 'neon': case 'harbor': case 'iso':
+      if(executing && closeToSite && cast(bot.agent==='harbor'?'q':'c',point))return;
       break;
-    }
-    case 'zhuying': {
-      // 到达驻点后布防：哨戒炮塔 + 纳米蜂群 + 警报机器人
-      const settled = a.hold && dist2d(bot.pos, a.hold) < 3 && !inCombat;
-      if(settled && bot.ab.e.n>0 && !a.flags.turret && tryGate(a,'e',3)){
-        a.flags.turret = true;
-        useAbility(bot,'e');
-      }
-      if(settled && bot.ab.c.n>0 && !a.flags.nano && tryGate(a,'c',3)){
-        a.flags.nano = true;
-        const ch = nearestChokeTo(bot.pos);
-        botCast(bot,'c', ch || V3(bot.pos.x+rand(-3,3),0,bot.pos.z+rand(-3,3)));
-      }
-      if(settled && bot.ab.q.n>0 && !a.flags.alarm && tryGate(a,'q',3)){
-        a.flags.alarm = true;
-        const ch = nearestChokeTo(bot.pos);
-        botCast(bot,'q', ch ? V3(ch.x+rand(-2,2),0,ch.z+rand(-2,2)) : V3(bot.pos.x+rand(-4,4),0,bot.pos.z+rand(-4,4)));
-      }
-      if(bot.ult>=8 && sp.state==='planted' && dist2d(bot.pos,sp.pos)<22 && tryGate(a,'x',10))
-        useAbility(bot,'x');
+    case 'vector':
+      if(t && cast('x',point))return;
+      if((t || enemyChanneling) && cast('e',point))return;
       break;
-    }
-    case 'lanqie': {
-      if(side==='atk' && executing && a.goal && bot.ab.q.n>0 && !a.flags.entryFlash && tryGate(a,'q',4)){
-        a.flags.entryFlash = true;
-        botCast(bot,'q', a.goal);
-      }
-      if(inCombat && dist2d(bot.pos,t.pos)<17 && bot.ab.e.n>0 && G.now>bot.abCd.e && tryGate(a,'e',8)){
-        bot.yaw = yawTo(bot.pos, t.pos);
-        useAbility(bot,'e');
-      }
-      if(enemyChanneling && bot.ab.c.n>0 && tryGate(a,'c',6)) botCast(bot,'c', enemyChanneling.pos);
-      if(!inCombat && G.now-a.lastSeenAt < 2 && a.state==='hunt' && bot.ab.c.n>0 && tryGate(a,'c',8))
-        botCast(bot,'c', a.lastSeenPos);
-      if(bot.ult>=8 && ((side==='atk'&&executing) || (side==='def'&&sp.state==='planted'&&dist2d(bot.pos,sp.pos)<24)) && tryGate(a,'x',8)){
-        const dest = side==='atk' ? a.goal : sp.pos;
-        if(dest){ bot.yaw = yawTo(bot.pos, dest); useAbility(bot,'x'); }
-      }
+    case 'chamber': if(inCombat && !bot.weapons.primary && bot.slot!=='hunter' && cast('q'))return;break;
+    case 'clove': case 'astra':
+      if(assault && closeToSite && cast('e',choke))return;
       break;
-    }
-    case 'qingzhen': {
-      if(side==='atk' && (executing || (pushing(a) && a.goal && dist2d(bot.pos,a.goal)<30)) && bot.ab.e.n>0 && G.now>bot.abCd.e && !a.flags.wall && tryGate(a,'e',4)){
-        a.flags.wall = true;
-        botCast(bot,'e', a.goal || V3(bot.pos.x,0,bot.pos.z-10));
-      }
-      if(side==='def' && !a.flags.defOpenSmoke && a.hold && G.now - m.liveStart > 2 && G.now - m.liveStart < 10 && bot.ab.q.n>0){
-        a.flags.defOpenSmoke = true;
-        const ch = nearestChokeTo(a.hold);
-        if(ch) botCast(bot,'q', ch);
-      }
-      if(enemyChanneling && bot.ab.c.n>0 && tryGate(a,'c',6)) botCast(bot,'c', enemyChanneling.pos);
-      if(bot.ult>=8 && sp.state==='planted' && tryGate(a,'x',10)) botCast(bot,'x', sp.pos);
+    case 'yoru': case 'waylay': case 'gekko':
+      if(assault && closeToSite && cast(bot.agent==='yoru'?'q':'c',point))return;
       break;
-    }
-    case 'lingshi': {
-      if(side==='atk' && executing && a.goal && bot.ab.e.n>0 && !a.flags.suppress && tryGate(a,'e',4)){
-        a.flags.suppress = true;
-        botCast(bot,'e', a.goal);
-      }
-      if(side==='def' && sp.state==='planted' && dist2d(bot.pos,sp.pos)<20 && bot.ab.e.n>0 && tryGate(a,'e',8))
-        botCast(bot,'e', sp.pos);
-      if(!inCombat && G.now-a.lastSeenAt < 2 && a.state==='hunt' && bot.ab.q.n>0 && tryGate(a,'q',8))
-        botCast(bot,'q', a.lastSeenPos);
-      if(enemyChanneling && bot.ab.c.n>0 && tryGate(a,'c',6)) botCast(bot,'c', enemyChanneling.pos);
-      if(bot.ult>=7 && tryGate(a,'x',6)){
-        const near = G.ents.filter(e=>e.alive && e.team!==bot.team && dist2d(e.pos,bot.pos)<15).length;
-        if(near >= 2) useAbility(bot,'x');
-      }
-      break;
-    }
-    case 'jidian': {
-      // Neon：进点开高压电墙造势，追猎时电弧震荡，低血量超频跑路
-      if(side==='atk' && executing && a.goal && bot.ab.c.n>0 && !a.flags.fw && tryGate(a,'c',5)){
-        a.flags.fw = true;
-        bot.yaw = yawTo(bot.pos, a.goal);
-        useAbility(bot,'c');
-      }
-      if(!inCombat && G.now-a.lastSeenAt < 2 && a.state==='hunt' && bot.ab.q.n>0 && tryGate(a,'q',8))
-        botCast(bot,'q', a.lastSeenPos);
-      if(inCombat && dist2d(bot.pos,t.pos)<14 && bot.ab.q.n>0 && tryGate(a,'q',10))
-        botCast(bot,'q', t.pos);
-      if(bot.hp<40 && inCombat && bot.ab.e.n>0 && G.now>bot.abCd.e && tryGate(a,'e',8)) useAbility(bot,'e');
-      if(bot.ult>=7 && inCombat && tryGate(a,'x',10)){
-        const dest = executing && a.goal ? a.goal : t.pos;
-        botCast(bot,'x', dest);
-      }
-      break;
-    }
-    case 'chaoxi': {
-      // Harbor：进点水幕穹顶分割战场，缓流减速挫敌冲锋
-      if((side==='atk' && executing) || (side==='def' && sp.state==='planted')){
-        if(bot.ab.e.n>0 && G.now>bot.abCd.e && !a.flags.cage && tryGate(a,'e',5)){
-          a.flags.cage = true;
-          botCast(bot,'e', executing ? a.goal || bot.pos : sp.pos);
-        }
-        if(bot.ab.c.n>0 && !a.flags.wall && tryGate(a,'c',4)){
-          a.flags.wall = true;
-          bot.yaw = yawTo(bot.pos, executing ? (a.goal||bot.pos) : sp.pos);
-          useAbility(bot,'c');
-        }
-      }
-      if(side==='def' && inCombat && dist2d(bot.pos,t.pos)<20 && bot.ab.q.n>0 && tryGate(a,'q',12))
-        botCast(bot,'q', t.pos);
-      if(bot.ult>=8 && (executing || enemyChanneling || (side==='def'&&sp.state==='planted')) && tryGate(a,'x',10))
-        useAbility(bot,'x');
-      break;
-    }
-    case 'shimeng': {
-      // Fade：骇惧凝视致盲→放猎影兽追击→缚灵陷阱炸残→夜幕低语清场
-      if(inCombat && dist2d(bot.pos,t.pos)<16 && bot.ab.q.n>0 && !a.flags.para && tryGate(a,'q',6)){
-        a.flags.para = true;
-        botCast(bot,'q', t.pos);
-      }
-      if(!inCombat && G.now-a.lastSeenAt < 2 && a.state==='hunt' && bot.ab.e.n>0 && G.now>bot.abCd.e && tryGate(a,'e',8)){
-        bot.yaw = yawTo(bot.pos, a.lastSeenPos);
-        useAbility(bot,'e');
-      }
-      if(enemyChanneling && bot.ab.c.n>0 && tryGate(a,'c',6)) botCast(bot,'c', enemyChanneling.pos);
-      if(bot.ult>=8 && ((side==='atk'&&executing) || (side==='def'&&sp.state==='planted') || inCombat) && tryGate(a,'x',10)){
-        bot.yaw = yawTo(bot.pos, executing ? (a.goal||bot.pos) : sp.pos||bot.pos);
-        useAbility(bot,'x');
-      }
-      break;
-    }
-    case 'zhisuo': {
-      // Deadlock：驻点布防音波哨兵+屏障网格，回防时重力之网拦截
-      const settledD = a.hold && dist2d(bot.pos, a.hold) < 3 && !inCombat;
-      if(settledD && bot.ab.c.n>0 && !a.flags.alarmD && tryGate(a,'c',3)){
-        a.flags.alarmD = true;
-        const ch = nearestChokeTo(bot.pos);
-        botCast(bot,'c', ch || V3(bot.pos.x+rand(-3,3),0,bot.pos.z+rand(-3,3)));
-      }
-      if(settledD && bot.ab.e.n>0 && G.now>bot.abCd.e && !a.flags.wallD && tryGate(a,'e',5)){
-        a.flags.wallD = true;
-        bot.yaw = yawTo(bot.pos, nearestChokeTo(bot.pos)||V3(bot.pos.x,bot.pos.y,bot.pos.z-8));
-        useAbility(bot,'e');
-      }
-      if(side==='def' && sp.state==='planted' && dist2d(bot.pos,sp.pos)<20 && bot.ab.q.n>0 && tryGate(a,'q',8))
-        botCast(bot,'q', sp.pos);
-      if(bot.ult>=8 && enemyChanneling && tryGate(a,'x',6)) useAbility(bot,'x');
-      break;
-    }
-    case 'bojue': {
-      // Chamber：进场布惊骇陷阱，遭遇时传送到安全拉开距离，掏猎头者/决胜者
-      if(side==='atk' && executing && a.goal && bot.ab.e.n>0 && G.now>bot.abCd.e && !a.flags.trip && tryGate(a,'e',5)){
-        a.flags.trip = true;
-        botCast(bot,'e', a.goal);
-      }
-      if(hurt && inCombat && dist2d(bot.pos,t.pos)<14 && bot.ab.c.n>0 && tryGate(a,'c',8)){
-        bot.yaw = yawTo(bot.pos, t.pos) + Math.PI;
-        useAbility(bot,'c');
-      }
-      if(inCombat && !bot.weapons.primary && bot.ab.q.n>0 && tryGate(a,'q',3)) useAbility(bot,'q');
-      if(bot.ult>=8 && inCombat && dist2d(bot.pos,t.pos)>6 && tryGate(a,'x',12)) useAbility(bot,'x');
-      break;
-    }
-    case 'yinglie': {
-      // Cypher：到位布防绊网+囚笼封口，追击时放幽灵之眼
-      const settled = a.hold && dist2d(bot.pos, a.hold) < 3 && !inCombat;
-      if(settled && bot.ab.c.n>0 && !a.flags.wire && tryGate(a,'c',3)){
-        a.flags.wire = true;
-        const ch = nearestChokeTo(bot.pos);
-        botCast(bot,'c', ch || V3(bot.pos.x+rand(-3,3),0,bot.pos.z+rand(-3,3)));
-      }
-      if(settled && bot.ab.q.n>0 && !a.flags.cage && tryGate(a,'q',3)){
-        a.flags.cage = true;
-        const ch = nearestChokeTo(bot.pos);
-        if(ch) botCast(bot,'q', ch);
-      }
-      if(!inCombat && G.now-a.lastSeenAt < 2 && a.state==='hunt' && bot.ab.e.n>0 && G.now>bot.abCd.e && tryGate(a,'e',8)){
-        bot.yaw = yawTo(bot.pos, a.lastSeenPos);
-        useAbility(bot,'e');
-      }
-      if(side==='def' && sp.state==='planted' && dist2d(bot.pos,sp.pos)<16 && bot.ab.q.n>0 && tryGate(a,'q',10))
-        botCast(bot,'q', sp.pos);
-      if(bot.ult>=7 && (executing || (side==='def' && sp.state==='planted') || a.state==='hunt') && tryGate(a,'x',10))
-        useAbility(bot,'x');
-      break;
-    }
-    case 'meiying': {
-      // Reyna：进点致盲，击杀后吞噬回血，残血遁形拉扯
-      if(side==='atk' && executing && a.goal && dist2d(bot.pos,a.goal)<16 && bot.ab.c.n>0 && !a.flags.para && tryGate(a,'c',4)){
-        a.flags.para = true;
-        botCast(bot,'c', a.goal);
-      }
-      if(inCombat && dist2d(bot.pos,t.pos)<16 && bot.ab.c.n>0 && tryGate(a,'c',8)) botCast(bot,'c', t.pos);
-      if(bot.hp<75 && G.now - (bot.lastKillAt||-99) < 5 && bot.ab.q.n>0 && tryGate(a,'q',2)) useAbility(bot,'q');
-      if(hurt && inCombat && bot.ab.e.n>0 && G.now>bot.abCd.e && tryGate(a,'e',6)) useAbility(bot,'e');
-      if(bot.ult>=7 && inCombat && tryGate(a,'x',12)) useAbility(bot,'x');
-      break;
-    }
-    case 'lingyu': {
-      // Skye：群疗队友，进点闪光开路，追猎之灵收局
-      if(bot.ab.c.n>0 && !inCombat && safeTime){
-        let tgt = null;
-        for(const e of G.ents) if(e.alive && e.team===bot.team && e.hp<60 && dist2d(e.pos,bot.pos)<12)
-          if(!tgt || e.hp < tgt.hp) tgt = e;
-        if(!tgt && bot.hp < 65) tgt = bot;
-        if(tgt && tryGate(a,'c',6)) botCast(bot,'c', null, tgt);
-      }
-      if(side==='atk' && executing && a.goal && bot.ab.q.n>0 && !a.flags.entryFlash && tryGate(a,'q',4)){
-        a.flags.entryFlash = true;
-        botCast(bot,'q', a.goal);
-      }
-      if(!inCombat && G.now-a.lastSeenAt < 2 && a.state==='hunt' && bot.ab.e.n>0 && G.now>bot.abCd.e && tryGate(a,'e',8)){
-        bot.yaw = yawTo(bot.pos, a.lastSeenPos);
-        useAbility(bot,'e');
-      }
-      if(bot.ult>=8 && (executing || enemyChanneling || (side==='def'&&sp.state==='planted')) && tryGate(a,'x',10))
-        useAbility(bot,'x');
-      break;
-    }
   }
   genericBotAbilities(bot,{inCombat,hurt,safeTime,executing,enemyChanneling,target:t,spike:sp,tacticalIntent});
 }
@@ -974,7 +714,7 @@ function separateBots(){
     for(let j=i+1;j<G.ents.length;j++){
       const b=G.ents[j]; if(b.isPlayer || !b.alive || !b.ai) continue;
       const dx=a.pos.x-b.pos.x, dz=a.pos.z-b.pos.z, d=Math.hypot(dx,dz)||.01;
-      if(d < .85){
+      if(d < .85 && sameFloor(a.pos,b.pos,.8)){
         const push = (.85-d)*1.2;
         a.vel.x += dx/d*push; a.vel.z += dz/d*push;
         b.vel.x -= dx/d*push; b.vel.z -= dz/d*push;
@@ -1014,6 +754,8 @@ export function updateBots(dt){
   if(!m || m.phase==='select' || m.phase==='over' || m.phase==='end') return;
   pathBudget = 2;
   for(const bot of G.ents){
+    if(!bot.isPlayer && !bot.alive && bot.agent==='clove' && bot.abilityState.cloveReviveUntil>G.now &&
+        bot.abilityState.cloveReviveUntil-G.now<4 && bot.ult>=AGENTS.clove.ultCost) useAbility(bot,'x');
     if(bot.isPlayer || !bot.alive){ if(!bot.isPlayer) updateBodyPose(bot); continue; }
     if(m.phase==='end') break;
     if(bot.channel==='downed'){
@@ -1061,7 +803,7 @@ export function updateBots(dt){
 
     // 技能区躲避：优先级最高
     const dz = G.zones.find(z=>z.dps>0 && z.owner?.team!==bot.team &&
-      dist2d(bot.pos,z.pos)<z.r+.6 && bot.pos.y<=3);
+      !(z.healOwner && z.owner===bot) && dist2d(bot.pos,z.pos)<z.r+.6 && (z.type==='orbital'||sameFloor(bot.pos,z.pos)));
     if(dz){
       if(bot.channel) G.hooks.stopChannel?.(bot);
       escapeZone(bot,dz);
@@ -1071,6 +813,12 @@ export function updateBots(dt){
     }
 
     a.escape = null;
+    if(G.now<bot.flashUntil){
+      a.target=null;
+      if(!bot.channel) blindMove(bot,dt);
+      moveEntity(bot,dt);updateBodyPose(bot);continue;
+    }
+    if(G.now<bot.dashUntil){moveEntity(bot,dt);updateBodyPose(bot);continue;}
     weaponUpkeep(bot);
 
     a.nextThink -= dt;
@@ -1084,6 +832,7 @@ export function updateBots(dt){
         (bot.channel==='defuse' && !atNavGoal(bot.pos,m.spike.pos,2.2)))){
       G.hooks.stopChannel?.(bot);
     }
+    if(G.now<bot.dashUntil){ moveEntity(bot,dt);updateBodyPose(bot);continue; }
     if(a.target && a.target.alive) combatUpdate(bot, dt);
     else { bot.crouch = false; navUpdate(bot, dt); }
 
@@ -1169,6 +918,13 @@ function think(bot){
   }
 
   const side = sideOf(bot);
+  if(bot.team==='ally' && G.now<G.match.rally?.until && G.match.phase==='live' && !bot.channel){
+    const goal=G.match.rally.pos;
+    a.state='rally'; a.goal=goal;
+    if(needRepath(bot,goal))setPath(bot,goal);
+    return;
+  }
+  if(a.state==='rally')a.state=side==='atk'?'wait':'post';
   if(side==='atk') thinkAttack(bot);
   else thinkDefend(bot);
 }
@@ -1279,10 +1035,9 @@ function thinkAttack(bot){
         if(a.flags.faking){
           if(!m.fakeEndT) m.fakeEndT = G.now + rand(3.5, 6);
           // 在假点丢一手技能造势
-          if(!a.flags.fakeUtil && bot.ab.q.n>0 && FAKE_UTIL.has(bot.ab.q.def.type) && tryGate(a,'fakeq',2)){
-            a.flags.fakeUtil = true;
+          if(!a.flags.fakeUtil && bot.ab.q.n>0 && FAKE_UTIL.has(bot.ab.q.def.type) && G.now>=a.abGate){
             const ch = G.map.chokes?.[stg.fake];
-            botCast(bot,'q', ch ? V3(ch[0],0,ch[1]) : a.goal);
+            a.flags.fakeUtil=tryBotCast(bot,'q',ch ? V3(ch[0],0,ch[1]) : a.goal,null,2);
           }
           if(G.now > m.fakeEndT || G.now - m.liveStart > 16) m.fakeDone = true;
         } else {
@@ -1490,12 +1245,18 @@ function moveDirect(bot, goal, dt, sprint=true){
   }
   bot.vel.x=mx*spd; bot.vel.z=mz*spd;
   bot.stepAcc += spd*dt;
-  if(bot.stepAcc > 2.8){ bot.stepAcc=0; if(G.player?.alive) sfx.step(dist2d(bot.pos,G.player.pos)); G.hooks.noise?.(bot.pos, bot); }
+  if(bot.stepAcc > 2.8 && !bot.walking && !bot.crouch){ bot.stepAcc=0; if(G.player?.alive) sfx.step(dist2d(bot.pos,G.player.pos),false,bot.pos); G.hooks.noise?.(bot.pos, bot); }
 }
 
 function navUpdate(bot, dt){
   const a = bot.ai, m = G.match, sp = m.spike;
 
+  if(a.state==='rally'){
+    if(atNavGoal(bot.pos,a.goal,2.2))bot.vel.x=bot.vel.z=0;
+    else if(a.path.length) followPath(bot,dt,true);
+    else moveDirect(bot,a.goal,dt,true);
+    return;
+  }
   // 进度看门狗：像真人一样绝不长时间卡死——无进展就换路，再不行瞬移到最近路点
   // 下包/拆包/持续引导中绝不触发（修复：带包 AI 在包点被看门狗反复拉扯导致下不了包）
   if(a.goal && a.path.length && a.state!=='plant' && a.state!=='defuse' && !bot.channel){

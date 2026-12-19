@@ -76,12 +76,25 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 .ab.ready{border-color:var(--teal);box-shadow:0 0 12px rgba(57,208,201,.35)}
 
 #center{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
-#crosshair{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:22px;height:22px}
-#crosshair i{position:absolute;background:#3fe0d8;box-shadow:0 0 2px #000}
-#crosshair .t{left:10px;top:0;width:2px;height:6px}
-#crosshair .b{left:10px;bottom:0;width:2px;height:6px}
-#crosshair .l{left:0;top:10px;width:6px;height:2px}
-#crosshair .r{right:0;top:10px;width:6px;height:2px}
+#crosshair{position:absolute;left:50%;top:50%;--gap:5px;--len:6px;--ink:#3fe0d8}
+#crosshair i,#crosshair.dot:after{position:absolute;background:var(--ink);box-shadow:0 0 2px #000}
+#crosshair.dot:after{content:'';left:-1px;top:-1px;width:2px;height:2px}
+#crosshair .t,#crosshair .b{left:-1px;width:2px;height:var(--len)}
+#crosshair .l,#crosshair .r{top:-1px;width:var(--len);height:2px}
+#crosshair .t{bottom:var(--gap)}
+#crosshair .b{top:var(--gap)}
+#crosshair .l{right:var(--gap)}
+#crosshair .r{left:var(--gap)}
+#hitDirection{position:absolute;left:50%;top:50%;width:156px;height:156px;margin:-78px;border-radius:50%;border:5px solid transparent;border-top-color:#ff4655;opacity:0}
+#resource{color:#86e9d9;font-size:12px;margin-top:4px}
+#resource meter{display:block;width:100%;height:6px}
+#quickModes{margin-top:14px}
+#quickModes button{font-size:14px;min-height:34px}
+#touchNote{display:none}
+@media (pointer:coarse),(max-width:640px){#touchNote{display:block;color:var(--gold);font-size:12px;margin:10px auto 0;text-align:center}}
+#lockHint section{max-height:96vh;overflow:auto}
+#weaponStats{font-size:12px;line-height:1.6;color:#bcd1d7;margin:8px 0}
+
 #hitmarker{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(45deg);width:26px;height:26px;opacity:0;transition:opacity .12s}
 #hitmarker i{position:absolute;background:#fff}
 #hitmarker .t{left:12px;top:0;width:2px;height:8px}
@@ -314,7 +327,12 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 }
 </style>
 <script type="importmap">
-{ "imports": { "three": "./vendor/three/three.module.min.js" } }
+{
+  "imports": {
+    "three": "./vendor/three/three.module.min.js",
+    "tactical-protocol": "./dist/game-CDJSN56C.js"
+  }
+}
 </script>
 </head>
 <body>
@@ -350,7 +368,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
     <div class="bar" id="armorBar"><i></i></div>
   </div>
   <div id="moneyBox">¥ 800</div>
-  <div id="ultBox">大招点数 <b id="ultPts">0/7</b></div>
+  <div id="ultBox">大招点数 <b id="ultPts">0/7</b><div id="resource"></div></div>
   <div id="ammoBox">
     <div id="ammoNum">12 <span>/ 36</span></div>
     <div id="weapName">CLASSIC</div>
@@ -359,7 +377,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
   <div id="abilityBox"></div>
   <div id="helpTip" class="hidden"></div>
   <div id="center">
-    <div id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i></div>
+    <div id="hitDirection"></div><div id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i></div>
     <div id="hitmarker"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i></div>
     <div id="interactTip" class="hidden"></div>
     <div id="progWrap" class="hidden"><div id="progLabel"></div><div id="progBar"><i></i></div></div>
@@ -402,6 +420,8 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
       <div id="mapCards"></div>
       <div class="choiceLabel">AI 难度</div>
       <div id="diffBtns"></div>
+      <div class="setBtns" id="quickModes"><button class="sel">标准 · 13 胜</button><button>快速 · 5 胜</button></div>
+      <div id="touchNote">手机推荐观战，参赛请用电脑键鼠</div>
       <div class="stepBtns"><button id="toAgents">选择特工 →</button><button class="obsBtn ghost">观战 AI 对局</button></div>
     </div>
   </div>
@@ -419,15 +439,22 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
   <section>
     <h2>比赛暂停</h2>
     <div id="pauseInfo"></div>
+    <small>4 / 5 / 6 进攻 A / B / C · T 集结<br>G 丢枪 · Shift + G 放下 Spike</small>
     <button class="enterBtn">继续比赛 [P]</button>
     <button id="lockSettings">设置</button>
+    <button id="restartMatch">重新开局</button>
+    <button id="changeAgent">更换特工</button>
     <button id="leaveMatch">返回选图</button>
   </section>
 </div>
 
 <div id="settingsMenu" class="hidden">
   <h1>设 置</h1>
-  <div class="setRow"><label>灵敏度</label><input type="range" id="setSens" min="0.2" max="3" step="0.05"><span class="val" id="setSensV"></span></div>
+  <div class="setRow"><label>灵敏度</label><input type="range" id="setSens" min="0.05" max="3" step="0.01"><span class="val" id="setSensV"></span></div>
+  <div class="setRow"><label>开镜倍率</label><input type="range" id="setAds" min="0.2" max="1.5" step="0.01"><span class="val" id="setAdsV"></span></div>
+  <div class="setRow"><label>准星</label><input type="color" id="setInk" aria-label="准星颜色"><label><input type="checkbox" id="setDot"> 中心点</label><label><input type="checkbox" id="setDynamic"> 动态</label></div>
+  <div class="setRow"><label>准星长度</label><input id="setLen" type="range" min="2" max="14"><span class="val" id="setLenV"></span></div>
+  <div class="setRow"><label>准星间距</label><input id="setGap" type="range" min="1" max="14"><span class="val" id="setGapV"></span></div>
   <div class="setRow"><label>视野 FOV</label><input type="range" id="setFov" min="60" max="100" step="1"><span class="val" id="setFovV"></span></div>
   <div class="setRow"><label>音量</label><input type="range" id="setVol" min="0" max="1" step="0.05"><span class="val" id="setVolV"></span></div>
   <div class="setRow"><label>阴影</label><div class="setBtns" id="setShadow"></div></div>
@@ -450,9 +477,9 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 <div id="endScreen" class="overlay hidden">
   <div class="big" id="endTitle">胜利</div>
   <div class="sub" id="endSub"></div>
-  <button onclick="location.reload()">再 来 一 局</button>
+  <button id="newMatch">再 来 一 局</button>
 </div>
 
-<script type="module" src="./src/main.js?v=31"></script>
+<script type="module">import 'tactical-protocol';</script>
 </body>
 </html>

@@ -1,15 +1,17 @@
 import * as THREE from 'three';
-import { G } from './state.js?v=31';
-import { V3, dist2d, rand, pick, clamp } from './utils.js?v=31';
-import { ECONOMY, AGENT_LIST, AGENTS, WIDE, L_ARMOR_COST, L_ARMOR_HP, H_ARMOR_COST, H_ARMOR_HP } from './config.js?v=31';
-import { makeEnt, makeWeapon, buildBody, resetBody } from './combat.js?v=31';
-import { initAbilities, roundRefill } from './abilities.js?v=31';
-import { initBotAI, resetBotRound } from './bots.js?v=31';
+import { G } from './state.js';
+import { V3, dist2d, rand, pick, clamp } from './utils.js';
+import { ECONOMY, AGENT_LIST, AGENTS, WIDE, L_ARMOR_COST, L_ARMOR_HP, H_ARMOR_COST, H_ARMOR_HP } from './config.js';
+import { recallUtility } from './abilityRuntime.js';
+import { reclaimGekkoGlobule } from './agentMechanics.js';
+import { eyePos, losBlocked, makeEnt, makeWeapon, buildBody, resetBody } from './combat.js';
+import { initAbilities, roundRefill } from './abilities.js';
+import { initBotAI, resetBotRound } from './bots.js';
 import { advanceAction, stopAction, PLANT_SECONDS, DEFUSE_SECONDS } from './objective.js';
-import { inSite, atNavGoal, dropPosition } from './map.js?v=31';
-import { clearRoundFX, explosionFX, addMesh, addBarriers, removeBarriers, removeDrop, spawnDrop } from './effects.js?v=31';
-import { buildViewModel, switchSlot } from './player.js?v=31';
-import { sfx } from './audio.js?v=31';
+import { inSite, atNavGoal, dropPosition } from './map.js';
+import { removeMesh, clearRoundFX, explosionFX, addMesh, addBarriers, removeBarriers, removeDrop, spawnDrop } from './effects.js';
+import { buildViewModel, switchSlot } from './player.js';
+import { sfx } from './audio.js';
 
 let spikeMesh = null, nextBeep = 0;
 
@@ -18,6 +20,7 @@ function shuffle(a){ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.rand
 export function startMatch(agentKey, observer=false){
   G.observer = observer;
   const m = G.match = {
+    target: G.settings.quick ? 5 : 13,
     round: 0, phase: 'buy', tPhase: 0,
     score: { ally: 0, enemy: 0 },
     loss: { ally: 0, enemy: 0 },
@@ -90,6 +93,7 @@ const sideOf = ent => ent.team === 'ally' ? G.match.allySide : (G.match.allySide
 export { sideOf };
 
 export function startRound(){
+  G.hooks.releaseInput?.(true);
   const m = G.match;
   // 战斗报告快照：上回合数据供购买阶段显示
   if(G.report && (Object.keys(G.report.dealt).length || Object.keys(G.report.taken).length)){
@@ -100,8 +104,9 @@ export function startRound(){
   G.report = { dealt:{}, taken:{} };
   m.round++;
   m.phase = 'buy';
-  m.tPhase = G.now + 30;
+  m.tPhase = G.now + (m.target===5 ? 15:30);
   m.rotateCall = null;
+  m.revivePending=false; m.rally=null;
   m.plan = { site: pick(G.map.siteKeys), t: G.now };
   m.strategy = { pace: pick(['rush','default','slow']), coord: pick(['split','group']) };
   // 战术假打（无畏契约式）：先去假点造势拉动防守，再全队转真点执行
@@ -130,7 +135,7 @@ export function startRound(){
     e.pos.copy(sp.pos); e.vel.set(0,0,0);
     e.yaw = sp.yaw; e.pitch = 0;
     e.grounded = true; e.ads = false; e._zoneDmg = 0; e.speedMul = 1;
-    e.crouch = false; e.channel = null; e.scopeToggle = false;
+    e.crouch = false; e.channel = null; e.rescue=null; e.scopeToggle = false;
     e.slowUntil = 0; e.stimUntil = 0; e.healQueue = 0; e.dashUntil = 0;
     if(!e.alive){
       // died last round: lose weapons
@@ -142,7 +147,7 @@ export function startRound(){
     // refill ammo
     for(const k of ['primary','secondary']){
       const w = e.weapons[k];
-      if(w){ w.ammo = w.def.mag; w.reserve = w.def.res; w.reloadEnd = 0; w.nextFire = 0; }
+      if(w){ w.ammo = w.def.mag; w.reserve = w.def.res; w.reloadEnd = 0; w.nextFire = 0; w.burst=0; w.shots=0; }
     }
     e.slot = e.weapons.primary ? 'primary' : 'secondary';
     roundRefill(e);
@@ -159,7 +164,7 @@ export function startRound(){
   // bots buy
   for(const e of G.ents) if(!e.isPlayer) botBuy(e);
 
-  if(G.player) buildViewModel();
+  if(G.player){ G.hooks.resetAim?.(); buildViewModel(); }
   sfx.roundStart();
   G.hooks.banner?.(`回合 ${m.round}`, m.allySide==='atk'?'进攻方 — 安放 Spike':'防守方 — 守住点位', 2.2);
   G.hooks.refreshBuy?.();
@@ -190,11 +195,11 @@ function botBuy(e){
   };
   const hasPrimary = !!e.weapons.primary;
   if(!hasPrimary || e.weapons.primary.def.cost < 2000){
-    if(e.money >= 3900){ buy(Math.random()<.5?'vandal':'phantom'); armor(true); }
-    else if(e.money >= 2400 && Math.random()<.4){ buy('bulldog'); armor(false); }
+    if(e.money >= 3900){ buy(pick(['vandal','phantom','warden'])); armor(true); }
+    else if(e.money >= 2400 && Math.random()<.4){ buy(e.money>=2800 && e.ai.role===3?'outlaw':'bulldog'); armor(false); }
     else if(e.money >= 2000){ buy('spectre'); armor(false); }
     else if(e.money >= 1400 && Math.random()<.5){ buy(pick(['stinger','marshal','bucky'])); armor(false); }
-    else if(e.money >= 800 && G.match.round===1){ if(Math.random()<.5) buy(pick(['ghost','frenzy'])); else armor(false); }
+    else if(e.money >= 800 && G.match.round===1){ if(Math.random()<.5) buy(pick(['ghost','frenzy','shorty','bandit'])); else armor(false); }
   } else {
     if(e.armor < H_ARMOR_HP/2 && e.money >= H_ARMOR_COST) armor(true);
   }
@@ -209,6 +214,8 @@ function botBuy(e){
 
 function hookUp(){
   G.hooks.onDeath = onDeath;
+  G.hooks.drop = dropItem;
+  G.hooks.order = order;
   G.hooks.plantTick = plantTick;
   G.hooks.defuseTick = defuseTick;
   G.hooks.pickSpike = pickSpike;
@@ -218,7 +225,8 @@ function hookUp(){
 }
 
 // 枪声/脚步情报：为对方队伍记录“最近接敌位置”
-function onNoise(pos, ent){
+export function onNoise(pos, ent, audible=true){
+  if(!audible) return;
   const m = G.match;
   if(!m || !ent) return;
   const other = ent.team === 'ally' ? 'enemy' : 'ally';
@@ -240,10 +248,11 @@ function onNoise(pos, ent){
 function onDeath(victim, killer){
   const m = G.match;
   if(victim.isPlayer){
+    G.hooks.releaseInput?.(true);
     G.hooks.interactTip?.(null);
     G.controlMode = null;
     G.castMode = null;
-    if(G.smokeMode?.ring) G.scene.remove(G.smokeMode.ring);
+    if(G.smokeMode?.ring) removeMesh(G.smokeMode.ring);
     G.smokeMode = null;
   }
   // drop spike
@@ -270,13 +279,20 @@ function onDeath(victim, killer){
   if(sideOf(victim)==='def'){
     m.rotateCall = { pos: victim.pos.clone(), until: G.now + 6, strength:1 };
   }
+  if(canRevive(victim)){
+    m.revivePending=true;
+    if(victim.isPlayer)G.hooks.hudMsg?.('5 秒内按 X 复活');
+  }
   if(m.phase==='live' || m.phase==='planted') checkElimination();
 }
 
+function canRevive(e){
+  return !e.alive && e.agent==='clove' && e.ult>=AGENTS.clove.ultCost && G.now<e.abilityState.cloveReviveUntil;
+}
 function checkElimination(){
   const m = G.match;
-  const atkAlive = G.ents.filter(e=>e.alive && sideOf(e)==='atk').length;
-  const defAlive = G.ents.filter(e=>e.alive && sideOf(e)==='def').length;
+  const atkAlive = G.ents.filter(e=>(e.alive || canRevive(e)) && sideOf(e)==='atk').length;
+  const defAlive = G.ents.filter(e=>(e.alive || canRevive(e)) && sideOf(e)==='def').length;
   if(m.phase==='planted'){
     if(defAlive===0) endRound('atk', '歼灭防守方');
     // attackers dead: round continues (defenders must defuse)
@@ -287,10 +303,16 @@ function checkElimination(){
 }
 
 // ---------- spike ----------
+function withinPickupRange(ent,pos,range){
+  if(atNavGoal(ent.pos,pos,range))return true;
+  return ent.agent==='vector' && atNavGoal(ent.pos,pos,4.5) &&
+    !losBlocked(eyePos(ent),pos.clone().setY(pos.y+.25));
+}
+
 function pickSpike(ent){
   const m = G.match;
-  if(m.phase!=='live' || m.spike.state!=='dropped' || !ent.alive || ent.channel ||
-    sideOf(ent)!=='atk' || !atNavGoal(ent.pos,m.spike.pos,1.4)) return;
+  if((ent.isPlayer && G.now<m.spike.ignoreUntil) || m.phase!=='live' || m.spike.state!=='dropped' || !ent.alive || ent.channel ||
+    sideOf(ent)!=='atk' || !withinPickupRange(ent,m.spike.pos,1.4)) return;
   m.spike.state = 'carried';
   m.spike.carrier = ent;
   spikeMesh.visible = false;
@@ -347,7 +369,80 @@ function defuseTick(ent, dt){
 
 export function stopChannel(ent){
   stopAction(G.match.spike,ent);
+  if(ent.channel==='revive')ent.channel=null;
+  ent.rescue=null;
   if(ent.isPlayer) G.hooks.interactTip?.(null);
+}
+
+function order(index){
+  const m=G.match,p=G.player;
+  if(!p?.alive || !['live','buy'].includes(m.phase))return;
+  if(index===-1){
+    m.rally={pos:p.pos.clone(),until:G.now+7};
+    G.hooks.hudMsg?.('队友向你集结');
+    return;
+  }
+  const site=G.map.siteKeys[index];
+  if(!site || m.allySide!=='atk')return;
+  m.rally=null;m.fakeDone=true;
+  m.plan={site,t:G.now}; m.planSwitchedAt=G.now;m.executeT=0;m.execSite=null;
+  for(const e of G.ents)if(e.team===p.team&&e.ai){
+    const a=e.ai;
+    a.state='wait';a.path=[];a.pathPending=null;a.goal=null;a.hold=null;a.planStartAt=G.now;
+  }
+  G.hooks.hudMsg?.('进攻 '+site+' 点');
+}
+
+function dropItem(spike){
+  const m=G.match,p=G.player;
+  if(!p?.alive || p.channel || m.phase!=='live')return;
+  if(spike && m.spike.carrier===p){
+    Object.assign(m.spike,{state:'dropped',carrier:null,claimer:null,ignoreUntil:G.now+1.5});
+    m.spike.pos.copy(dropPosition(p.pos));
+    spikeMesh.position.copy(m.spike.pos); spikeMesh.visible=true;
+    G.hooks.hudMsg?.('已放下 Spike');return;
+  }
+  if(spike || !['primary','secondary'].includes(p.slot) || !p.weapons[p.slot]?.def.cost)return;
+  spawnDrop(p.weapons[p.slot],p.pos);
+  if(p.slot==='primary'){p.weapons.primary=null;switchSlot(p,'secondary');}
+  else{p.weapons.secondary=makeWeapon('classic');buildViewModel();}
+}
+
+function assistNearby(p,holding,dt){
+  const near=pos=>atNavGoal(p.pos,pos,2.3) && !losBlocked(eyePos(p),V3(pos.x,pos.y+.3,pos.z));
+  const ally=G.ents.find(e=>e!==p&&e.team===p.team&&e.alive&&e.channel==='downed'&&near(e.pos));
+  if(p.channel==='revive' && (!holding || p.rescue?.ally!==ally))stopChannel(p);
+  if(ally){
+    if(holding && p.grounded){
+      p.channel='revive';
+      p.rescue ||= {ally,elapsed:0};
+      p.rescue.elapsed+=dt;
+      if(p.rescue.elapsed+1e-9>=3){
+        ally.hp=100;ally.channel=null;ally.abilityState.nullCmdUntil=0;
+        stopChannel(p);G.hooks.hudMsg?.('已扶起 '+ally.name);return true;
+      }
+    }
+    G.hooks.interactTip?.('按住 [F] 扶起 '+ally.name,p.channel,(p.rescue?.elapsed||0)/3);
+    return true;
+  }
+  for(const [kind,item] of Object.entries(p.resources.globules||{})){
+    if(G.now>item.until || !near(item.pos))continue;
+    if(G.pickupPressed && reclaimGekkoGlobule(p,kind,G.now)){
+      if(item.key==='x'){p.ult=AGENTS.gekko.ultCost;p.abilityState.thrashReclaimed=true;}
+      else p.ab[item.key].n=1;
+      if(item.ring)item.ring.visible=false;
+    }
+    G.hooks.interactTip?.('按 [F] 回收伙伴');return true;
+  }
+  const device=G.utilities.items.find(u=>u.active&&u.recallable&&u.ownerId===p.id&&near(u.pos));
+  if(!device)return false;
+  if(G.pickupPressed && recallUtility(G.utilities,device.id,p.id)){
+    const key=({turret:'e',trapwire:p.agent==='vyse'?'q':'c',alarm:p.agent==='chamber'?'c':'q',interceptor:'e'})[device.type];
+    if(key)p.ab[key].n=Math.min(p.ab[key].def.max,p.ab[key].n+1);
+    if(key==='e')p.abCd.e=0;
+    if(device.source)device.source.until=G.now;
+  }
+  G.hooks.interactTip?.('按 [F] 回收装置');return true;
 }
 
 // player interact (F)
@@ -361,6 +456,10 @@ function playerInteract(p, dt){
   const side = sideOf(p);
   let tip = null;
 
+  if((m.phase==='live'||m.phase==='planted') && (!p.channel||p.channel==='revive') &&
+     !(side==='def'&&m.phase==='planted'&&atNavGoal(p.pos,m.spike.pos,2.2)) &&
+     !(side==='atk'&&m.spike.carrier===p&&inSite(p.pos)) && assistNearby(p,holding,dt))return;
+  if(p.channel==='revive')stopChannel(p);
   if(side==='atk' && m.spike.carrier===p && m.phase==='live'){
     if(inSite(p.pos)){
       tip = '按住 [F] 安放 Spike';
@@ -379,10 +478,10 @@ function playerInteract(p, dt){
 
   // 拾取掉落武器（复刻无畏契约：走近按 F 换枪）
   if(!tip && !p.channel && (m.phase==='live'||m.phase==='planted'||m.phase==='buy')){
-    let nd = null, dd = 1.8;
+    let nd = null, dd = Infinity;
     for(const d of G.drops){
       const dist = p.pos.distanceTo(d.pos);
-      if(dist < dd && atNavGoal(p.pos,d.pos,1.8)){ dd = dist; nd = d; }
+      if(dist < dd && withinPickupRange(p,d.pos,1.8)){ dd = dist; nd = d; }
     }
     if(nd){
       tip = `按 [F] 拾取 ${nd.w.def.name}（${nd.w.ammo}/${nd.w.reserve}）`;
@@ -435,6 +534,10 @@ export function updateGame(dt){
   const m = G.match;
   if(!m || m.phase==='select' || m.phase==='over') return;
 
+  if(m.revivePending && (m.phase==='live' || m.phase==='planted')){
+    m.revivePending=G.ents.some(canRevive);
+    checkElimination();
+  }
   // spike carried visual for player HUD handled by hud; beeping
   if(m.phase==='planted'){
     const remain = m.spike.explodeAt - G.now;
@@ -496,14 +599,14 @@ export function updateGame(dt){
     case 'end':
       if(G.now >= m.tPhase){
         // match over?
-        if(m.score.ally >= 13 || m.score.enemy >= 13){
+        if(m.score.ally >= m.target || m.score.enemy >= m.target){
           m.phase = 'over';
           m.winner = m.score.ally > m.score.enemy ? 'ally' : 'enemy';
           G.hooks.matchOver?.(m.winner);
           return;
         }
         // halftime swap after round 12
-        if(m.round === 12){
+        if(m.round === m.target-1){
           m.allySide = m.allySide==='atk' ? 'def' : 'atk';
           m.loss.ally = 0; m.loss.enemy = 0;
           for(const e of G.ents){
@@ -514,7 +617,7 @@ export function updateGame(dt){
           }
           G.hooks.banner?.('换边', m.allySide==='atk'?'你现在是进攻方':'你现在是防守方', 3);
         }
-        if(m.round === 24 && m.score.ally===12 && m.score.enemy===12){
+        if(m.score.ally===m.target-1 && m.score.enemy===m.target-1){
           G.hooks.hudMsg?.('决胜局！');
         }
         startRound();

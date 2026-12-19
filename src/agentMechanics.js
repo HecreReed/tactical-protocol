@@ -13,7 +13,7 @@ export function initAgentState(ent){
   if(ent.agent==='reyna') ent.resources.soulOrbs = [];
   if(ent.agent==='astra'){ ent.resources.stars = 4; ent.resources.starSeq=1; ent.resources.placedStars=[]; }
   if(ent.agent==='skye') ent.resources.regrowth = 100;
-  if(ent.agent==='raze') ent.resources.paintKills = 0;
+  if(['jett','phoenix','raze'].includes(ent.agent)) ent.resources.signatureKills = 0;
   if(ent.agent==='gekko') ent.resources.globules = {};
 }
 
@@ -70,10 +70,10 @@ export function resolveAgentFatality(ent, now){
 
 export function handleAgentKill(killer, target, now){
   if(killer.agent==='jett' && killer.knifeUlt > 0) killer.knifeUlt = 5;
-  if(killer.agent==='raze'){
-    killer.resources.paintKills = (killer.resources.paintKills||0) + 1;
-    if(killer.resources.paintKills >= 2){
-      killer.resources.paintKills = 0;
+  if(['jett','phoenix','raze'].includes(killer.agent)){
+    killer.resources.signatureKills = (killer.resources.signatureKills||0) + 1;
+    if(killer.resources.signatureKills >= 2){
+      killer.resources.signatureKills = 0;
       if(killer.ab?.e) killer.ab.e.n = Math.min(killer.ab.e.def?.max||1, killer.ab.e.n+1);
     }
   }
@@ -135,6 +135,7 @@ export function canNeuralTheft(ent, corpses, now){
 
 export function applySkyeRegrowth(skye, entities, dt){
   if((skye.resources?.regrowth||0)<=0) return false;
+  dt=Math.min(dt,skye.resources.regrowth/20);
   let healed=false;
   for(const ent of entities){
     if(ent===skye || ent.team!==skye.team || ent.hp<=0 || ent.hp>=100) continue;
@@ -154,7 +155,10 @@ export function activateCloveRevive(ent,now){
 }
 
 export function recordAgentDeath(ent,now){
-  if(ent.agent==='clove')ent.abilityState.cloveDeathUntil=now+30;
+  if(ent.agent==='clove'){
+    ent.abilityState.cloveDeathUntil=now+30;
+    ent.abilityState.cloveReviveUntil=now+5;
+  }
 }
 
 export function reclaimGekkoGlobule(ent,key,now){
@@ -199,13 +203,29 @@ export function setViperEmitter(ent, key, active){
 }
 
 export function tickAgentState(ent, now, dt){
+  const state=ent.abilityState;
+  const anchor=ent.agent+'Anchor';
+  if(state[anchor] && now>=state[anchor].until)delete state[anchor];
+  if(state.decay && now>=state.decayUntil){
+    if(ent.alive)ent.hp=Math.min(100,ent.hp+state.decay);
+    state.decay=0;
+  }
+  if(state.jettDash && now>state.jettDash.until)delete state.jettDash;
+  if(state.duel && (now>=state.duel.until || !state.duel.target.alive || !ent.alive))delete state.duel;
   if(ent.agent==='phoenix' && ent.abilityState?.runItBack && now >= ent.abilityState.runItBack.until) returnToAnchor(ent);
   if(ent.agent==='kayo' && ent.channel==='downed' && now >= (ent.abilityState?.downedUntil||0)) ent.hp = 0;
   if(ent.agent==='viper'){
     const active = Object.values(ent.abilityState.viperEmitters||{}).some(Boolean);
     const rate = active ? -15 : 5;
     ent.resources.fuel = Math.max(0, Math.min(100, (ent.resources.fuel??100) + rate*dt));
-    if(ent.resources.fuel <= 0) for(const key of Object.keys(ent.abilityState.viperEmitters||{})) ent.abilityState.viperEmitters[key] = false;
+    if(ent.resources.fuel<=0 || ent.alive===false){
+      for(const key of Object.keys(state.viperEmitters||{}))state.viperEmitters[key]=false;
+      for(const item of [state.toxicSmoke,state.toxicWall]){
+        if(!item?.active)continue;
+        item.active=false;
+        for(const fx of [item.smoke,item.zone,...(item.smokes||[])])if(fx)fx.until=now;
+      }
+    }
   }
   if(ent.agent==='neon'){
     const sprinting = !!ent.abilityState.neonSprinting;

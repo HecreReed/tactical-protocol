@@ -1,20 +1,20 @@
 import * as THREE from 'three';
-import { G } from './state.js?v=31';
-import { buildMap } from './map.js?v=31';
-import { initFX, updateFX, pulseBarriers } from './effects.js?v=31';
-import { initAudio } from './audio.js?v=31';
-import { initHUD, showAgentSelect, updateHUD, renderMinimapStatic, showLockHint, setBuyOpen } from './hud.js?v=31';
-import { releaseInput, initPlayerInput, updatePlayer, buildViewModel, updateObserver } from './player.js?v=31';
-import { updateBots } from './bots.js?v=31';
-import { startMatch, updateGame } from './game.js?v=31';
-import { updateProjectiles, tickHealAndZones, updateDeployables } from './abilities.js?v=31';
-import { warmUpFX } from './effects.js?v=31';
+import { G } from './state.js';
+import { buildMap } from './map.js';
+import { clearRoundFX, initFX, updateFX, pulseBarriers } from './effects.js';
+import { initAudio } from './audio.js';
+import { initHUD, showAgentSelect, updateHUD, renderMinimapStatic, showLockHint, setBuyOpen } from './hud.js';
+import { playerView, releaseInput, initPlayerInput, updatePlayer, buildViewModel, updateObserver } from './player.js';
+import { updateBots } from './bots.js';
+import { startMatch, updateGame } from './game.js';
+import { updateProjectiles, tickHealAndZones, updateDeployables } from './abilities.js';
+import { warmUpFX } from './effects.js';
 
 let started = false;
 let sun = null;
 
 function initThree(){
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference:'high-performance' });
   renderer.setSize(innerWidth, innerHeight);
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
   renderer.shadowMap.enabled = true;
@@ -47,7 +47,7 @@ function initThree(){
 
 function buildLights(md){
   // 环境光：清冷阴影 + 暖色地面反射，营造 Valorant 式高对比
-  const hemi = new THREE.HemisphereLight(md.sky.hemi[0], md.sky.hemi[1], 1.05);
+  const hemi = new THREE.HemisphereLight(md.sky.hemi[0], 0xaf9d92, 1.55);
   G.scene.add(hemi);
 
   // 主光源：强方向光，锐利阴影
@@ -63,7 +63,7 @@ function buildLights(md){
   G.sun = sun;
 
   // 反向补光：勾出角色轮廓，减弱纯黑阴影
-  const fill = new THREE.DirectionalLight(md.accent, 0.55);
+  const fill = new THREE.DirectionalLight(0xc0dfff, 0.68);
   fill.position.set(-md.sky.sunPos[0]*.7, 35, -md.sky.sunPos[2]*.7);
   G.scene.add(fill);
 
@@ -85,6 +85,7 @@ function applyGraphics(){
       if(sun.shadow.map){ sun.shadow.map.dispose(); sun.shadow.map = null; }
     }
   }
+  for(const obj of G.scene.children) if(obj.userData.detail) obj.visible=s.quality!=='low';
   G.renderer.setPixelRatio(s.quality==='high' ? Math.min(devicePixelRatio,1.75) : 1);
   G.renderer.toneMappingExposure = s.quality==='high' ? 1.15 : 1.05;
   if(G.camera && !G.player?.ads){
@@ -103,7 +104,7 @@ function initPointerLock(){
     showLockHint(true);
   }
   function allowFreeLook(){
-    if(G.locked || G.freeLook || G.paused || G.buyOpen || G.menuOpen) return;
+    if(!started || G.observer || G.locked || G.freeLook || G.paused || G.buyOpen || G.menuOpen) return;
     G.freeLook = true;
     G.hooks.hudMsg?.('未锁定鼠标 · 可用方向键转向 · Esc 暂停');
   }
@@ -129,10 +130,11 @@ function initPointerLock(){
   document.addEventListener('pointerlockerror', allowFreeLook);
   document.querySelector('#lockHint .enterBtn').addEventListener('click', resume);
   document.addEventListener('pointerlockchange', ()=>{
+    const wasLocked=G.locked;
     G.locked = document.pointerLockElement === el;
     if(G.locked) G.freeLook = false;
-    if(!G.locked && !G.buyOpen && !G.menuOpen) pause();
-    if(G.locked && (G.paused || G.buyOpen || G.menuOpen)) document.exitPointerLock?.();
+    if(wasLocked && !G.locked && !G.buyOpen && !G.menuOpen) pause();
+    if(G.locked && (!started || G.observer || G.paused || G.buyOpen || G.menuOpen)) document.exitPointerLock?.();
   });
   window.addEventListener('keydown', e=>{
     if(!e.defaultPrevented && !e.repeat && e.code==='KeyP'){
@@ -190,19 +192,19 @@ window.render_game_to_text = () => {
     paused:G.paused,buyOpen:G.buyOpen,menuOpen:G.menuOpen,locked:G.locked,freeLook:G.freeLook,
     remaining:Math.max(0,+((G.match?.tPhase||0)-G.now).toFixed(2)),
     observer:G.observerTarget?{id:G.observerTarget.id,firstPerson:!!G.spectatingEnt}:null,
-    score:G.match?.score||null,round:G.match?.round||0,time:G.now,
+    target:G.match?.target,score:G.match?.score||null,round:G.match?.round||0,time:G.now,
     spike:spike?{state:spike.state,site:spike.site,
       carrier:spike.carrier?.id||null,actor:spike.actor?.id||null,
       plant:spike.prog,defuse:spike.defProg,
       x:+spikePos.x.toFixed(1),y:+spikePos.y.toFixed(1),z:+spikePos.z.toFixed(1),
       timeLeft:G.match.phase==='planted'?Math.max(0,+(spike.explodeAt-G.now).toFixed(1)):0}:null,
-    player:player?{id:player.id,channel:player.channel,money:player.money,slot:player.slot,
+    player:player?{id:player.id,yaw:player.yaw,pitch:player.pitch,recoil:playerView.recoilPitch,bloom:playerView.bloom,channel:player.channel,money:player.money,slot:player.slot,
       weapon:player.weapons[player.slot]?.id,ammo:player.weapons[player.slot]?.ammo,
       reserve:player.weapons[player.slot]?.reserve,agent:player.agent,alive:player.alive,hp:Math.round(player.hp),armor:player.armor,
       position:{x:+player.pos.x.toFixed(2),y:+player.pos.y.toFixed(2),z:+player.pos.z.toFixed(2)},
       velocity:{x:+player.vel.x.toFixed(2),y:+player.vel.y.toFixed(2),z:+player.vel.z.toFixed(2)},
       abilities:Object.fromEntries(Object.entries(player.ab).map(([key,value])=>[key,{name:value.def.name,charges:value.n,cooldown:key==='e'?Math.max(0,+(player.abCd.e-G.now).toFixed(2)):0}])),
-      resources:player.resources}:null,
+      resources:{...player.resources,globules:player.resources.globules && Object.keys(player.resources.globules)}}:null,
     controlMode:G.controlMode?{type:G.controlMode.unit?.scoutType||G.controlMode.unit?.type,until:G.controlMode.until}:null,
     entities:G.ents.filter(e=>e.alive).map(e=>({id:e.id,team:e.team,agent:e.agent,hp:Math.round(e.hp),
       x:+e.pos.x.toFixed(1),y:+e.pos.y.toFixed(1),z:+e.pos.z.toFixed(1),
@@ -223,7 +225,7 @@ function boot(){
   initPlayerInput();
   initPointerLock();
 
-  showAgentSelect((mapId, agentKey, observer)=>{
+  function play(mapId,agentKey,observer){
     initAudio();
     buildMap(G.scene, mapId);
     buildLights(G.map.data);
@@ -234,9 +236,41 @@ function boot(){
     started = true;
     if(!observer) setBuyOpen(true);
     if(observer) G.hooks.hudMsg?.('空格 切换目标 · V 切换视角 · P 暂停');
-  });
+  }
+  showAgentSelect(play);
+  G.hooks.resetMatch=mode=>{
+    const args=[G.map.id,G.player?.agent,G.observer];
+    started=false;
+    releaseInput();
+    document.exitPointerLock?.();
+    clearRoundFX();
+    G.hooks.clearView();
+    G.hooks.resetHUD(mode);
+    const resources=new Set();
+    G.scene.traverse(obj=>{
+      if(obj.isInstancedMesh)resources.add(obj);
+      if(obj.geometry && !obj.isSprite)resources.add(obj.geometry);
+      if(obj.material){
+        resources.add(obj.material);
+        if(obj.material.map)resources.add(obj.material.map);
+      }
+    });
+    for(const obj of resources)obj.dispose();
+    sun?.shadow.dispose(); sun=null;
+    G.scene.clear();G.scene.add(G.camera);initFX(G.scene);
+    Object.assign(G,{ents:[],player:null,match:null,map:null,colGrid:null,colliders:[],observer:false,
+      observerTarget:null,spectatingEnt:null,paused:false,buyOpen:false,menuOpen:false,locked:false,
+      lastReport:null,report:null,now:0,sun:null});
+    if(mode==='restart')play(...args);
+  };
 
   loop();
 }
 
 boot();
+
+// 浏览器回归测试与实机共用同一份状态和逻辑。
+export {G,playerView};
+export {makeWeapon,applyDamage} from './combat.js';
+export {targetRing,spawnDrop} from './effects.js';
+export {startRound} from './game.js';

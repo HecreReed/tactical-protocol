@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { G } from '../src/state.js?v=31';
+import { G } from '../src/state.js';
 import { V3 } from '../src/utils.js';
 import {
   MAPS, buildColliders, buildNav, findPath, getLastPathStats,

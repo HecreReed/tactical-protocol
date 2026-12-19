@@ -1,14 +1,14 @@
 import * as THREE from 'three';
-import { G } from './state.js?v=31';
-import { V3 } from './utils.js?v=31';
-import { sfx } from './audio.js?v=31';
-import { dropPosition } from './map.js?v=31';
+import { G } from './state.js';
+import { V3 } from './utils.js';
+import { sfx } from './audio.js';
+import { dropPosition } from './map.js';
 import { registerUtility } from './abilityRuntime.js';
 
 const pools = { tracers:[], flashes:[] };
 let scene;
 
-export function initFX(s){ scene = s; }
+export function initFX(s){ scene=s; pools.tracers.length=pools.flashes.length=0; }
 
 function getTracer(){
   let t = pools.tracers.find(t=>!t.active);
@@ -189,8 +189,8 @@ export function updateProjectileVisual(p, dt){
   p.trail.geometry.attributes.position.needsUpdate = true;
 }
 export function removeProjectileVisual(p){
-  if(p.mesh){ scene.remove(p.mesh); p.mesh = null; }
-  if(p.trail){ scene.remove(p.trail); p.trail = null; }
+  if(p.mesh){ removeMesh(p.mesh); p.mesh = null; }
+  if(p.trail){ removeMesh(p.trail); p.trail = null; }
 }
 
 // ---- 掉落武器 ----
@@ -215,7 +215,7 @@ export function spawnDrop(weapon, pos){
   return d;
 }
 export function removeDrop(d){
-  scene.remove(d.mesh);
+  removeMesh(d.mesh);
   const i = G.drops.indexOf(d);
   if(i>=0) G.drops.splice(i,1);
 }
@@ -298,23 +298,25 @@ export function suppressFX(p){
 
 // ---- sage wall ----
 export function spawnWall(pos, yaw, dur){
-  const w=5, h=2.2, t=.5;
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,t),
-    new THREE.MeshStandardMaterial({color:0x9fe8dc, roughness:.4, transparent:true, opacity:.92}));
-  mesh.position.set(pos.x, h/2, pos.z);
-  mesh.rotation.y = yaw;
-  mesh.castShadow = true;
-  scene.add(mesh);
-  // axis-aligned approx collider (use widest footprint)
-  const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
-  const hx = (w*s + t*c)/2 + .05, hz = (w*c + t*s)/2 + .05;
-  // wall is perpendicular to facing: rotate footprint
-  const ex = (w*c + t*s)/2, ez = (w*s + t*c)/2;
-  const box = {min:V3(pos.x-ex,0,pos.z-ez), max:V3(pos.x+ex,h,pos.z+ez), until:G.now+dur, mesh};
-  G.dynColliders.push(box);
+  const w=1, h=2.2, t=.5;
+  const c=Math.cos(yaw), s=Math.sin(yaw);
+  const ex=(w*Math.abs(c)+t*Math.abs(s))/2, ez=(w*Math.abs(s)+t*Math.abs(c))/2;
+  const segments=[];
+  for(let i=-2;i<=2;i++){
+    const x=pos.x+i*w*c, z=pos.z-i*w*s;
+    const mesh=new THREE.Mesh(new THREE.BoxGeometry(w-.012,h,t),
+      new THREE.MeshStandardMaterial({color:0x9fe8dc,roughness:.4,transparent:true,opacity:.92}));
+    mesh.position.set(x,pos.y+h/2,z);
+    mesh.rotation.y=yaw;
+    mesh.castShadow=true;
+    scene.add(mesh);
+    const box={min:V3(x-ex,pos.y,z-ez),max:V3(x+ex,pos.y+h,z+ez),until:G.now+dur,mesh,hp:180};
+    G.dynColliders.push(box);
+    segments.push(box);
+  }
   const d = G.player ? pos.distanceTo(G.player.pos) : 0;
   sfx.wall(d);
-  return box;
+  return segments;
 }
 
 export function explosionFX(pos){
@@ -345,7 +347,7 @@ export function addBarriers(){
 }
 export function removeBarriers(){
   for(const b of barrierMeshes){
-    scene.remove(b.mesh);
+    removeMesh(b.mesh);
     const i = G.dynColliders.indexOf(b);
     if(i>=0) G.dynColliders.splice(i,1);
   }
@@ -371,7 +373,7 @@ export function updateFX(dt){
   for(let i=G.transientFX.length-1;i>=0;i--){
     const fx=G.transientFX[i];
     if(G.now<fx.until)continue;
-    if(fx.mesh)scene.remove(fx.mesh);
+    if(fx.mesh)removeMesh(fx.mesh);
     G.transientFX.splice(i,1);
   }
   // smokes
@@ -389,7 +391,7 @@ export function updateFX(dt){
       s.mesh.material.opacity = .985 * op;
       if(s.core) s.core.material.opacity = .18 * op;
     }
-    if(rem <= 0){ if(s.mesh) scene.remove(s.mesh); if(s.core) scene.remove(s.core); G.smokes.splice(i,1); }
+    if(rem <= 0){ if(s.mesh) removeMesh(s.mesh); if(s.core) removeMesh(s.core); G.smokes.splice(i,1); }
   }
   // zones
   for(let i=G.zones.length-1;i>=0;i--){
@@ -397,7 +399,7 @@ export function updateFX(dt){
     z.mesh.material.opacity = .28 + Math.sin(G.now*8)*.1;
     if(z.beam) z.beam.material.opacity = .3 + Math.sin(G.now*20)*.15;
     if(G.now >= z.until){
-      scene.remove(z.mesh); if(z.beam) scene.remove(z.beam);
+      removeMesh(z.mesh); if(z.beam) removeMesh(z.beam);
       G.zones.splice(i,1);
     }
   }
@@ -406,40 +408,51 @@ export function updateFX(dt){
     const w = G.dynColliders[i];
     const rem = w.until - G.now;
     if(rem<.6 && w.mesh) w.mesh.material.opacity = Math.max(0,rem/.6)*.92;
-    if(rem<=0){ if(w.mesh) scene.remove(w.mesh); G.dynColliders.splice(i,1); }
+    if(rem<=0 || w.hp<=0){ if(w.mesh) removeMesh(w.mesh); G.dynColliders.splice(i,1); }
   }
 }
 
 export function clearRoundFX(){
-  for(const fx of G.transientFX) if(fx.mesh) scene.remove(fx.mesh);
+  for(const fx of G.transientFX) if(fx.mesh) removeMesh(fx.mesh);
   G.transientFX.length = 0;
   for(const t of pools.tracers){ t.active=false; t.life=0; t.line.visible=false; }
   for(const f of pools.flashes){ f.active=false; f.life=0; f.grow=0; f.mesh.visible=false; }
-  for(const s of G.smokes) scene.remove(s.mesh);
+  for(const s of G.smokes){ removeMesh(s.mesh); removeMesh(s.core); }
   G.smokes.length = 0;
-  for(const z of G.zones){ scene.remove(z.mesh); if(z.beam) scene.remove(z.beam); }
+  for(const z of G.zones){ removeMesh(z.mesh); if(z.beam) removeMesh(z.beam); }
   G.zones.length = 0;
-  for(const w of G.dynColliders) if(w.mesh) scene.remove(w.mesh);
+  for(const w of G.dynColliders) if(w.mesh) removeMesh(w.mesh);
   G.dynColliders.length = 0;
-  for(const c of G.corpses) if(c.mesh) scene.remove(c.mesh);
+  barrierMeshes.length=0;
+  for(const c of G.corpses) if(c.mesh) removeMesh(c.mesh);
   G.corpses.length = 0;
-  for(const t of G.turrets) if(t.mesh) scene.remove(t.mesh);
+  for(const t of G.turrets) if(t.mesh) removeMesh(t.mesh);
   G.turrets.length = 0;
-  for(const t of G.traps) if(t.mesh) scene.remove(t.mesh);
+  for(const t of G.traps) if(t.mesh) removeMesh(t.mesh);
   G.traps.length = 0;
-  for(const d of G.drops) if(d.mesh) scene.remove(d.mesh);
+  for(const d of G.drops) if(d.mesh) removeMesh(d.mesh);
   G.drops.length = 0;
   for(const p of G.projectiles) removeProjectileVisual(p);
   G.projectiles.length = 0;
   G.abilityEvents.length = 0;
   G.castMode = null;
-  if(G.smokeMode?.ring) scene.remove(G.smokeMode.ring);
+  if(G.smokeMode?.ring) removeMesh(G.smokeMode.ring);
   G.smokeMode = null;
   G.utilities.items.length = 0;
   G.utilities.nextId = 1;
   G.controlMode = null;
 }
-export function removeMesh(m){ if(m) scene.remove(m); }
+// 只销毁独占资源。弹道、闪光池和静态实例由场景持有。
+export function removeMesh(m){
+  if(!m) return;
+  m.removeFromParent();
+  const resources=new Set();
+  m.traverse(node=>{
+    if(node.geometry) resources.add(node.geometry);
+    if(node.material) for(const mat of [node.material].flat()) resources.add(mat);
+  });
+  for(const item of resources)item.dispose();
+}
 export function addMesh(m){ scene.add(m); }
 
 

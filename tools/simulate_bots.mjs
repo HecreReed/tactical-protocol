@@ -48,8 +48,9 @@ try{
     assert.equal(state.map,id);
     assert.equal(state.mode,'live',`${id} enters live phase`);
     await page.evaluate(async()=>{
-      const {G}=await import('./src/state.js?v=31');
-      for(const ent of G.ents)ent.flashUntil=G.now+20;
+      const {G}=await import('tactical-protocol');
+      // 短暂致盲后恢复自然交火，保留完整的路线和卡滞检查。
+      for(const ent of G.ents)ent.flashUntil=G.now+1.5;
     });
 
     const attackStates=new Set(),defenseStates=new Set();
@@ -65,7 +66,8 @@ try{
         if(ent.ai.state==='retake'||ent.ai.state==='defuse')planted=true;
         if(!ent.ai.goal)continue;
         const horizontal=Math.hypot(ent.x-ent.ai.goal.x,ent.z-ent.ai.goal.z);
-        const vertical=Math.abs(ent.y-ent.ai.goal.y);
+        // 快照只保留一位小数，按分米比较，避免 3.6 - 2.8 被判作超过 0.8 米。
+        const vertical=Math.abs(Math.round(ent.y*10)-Math.round(ent.ai.goal.y*10))/10;
         if(horizontal<1.1&&vertical>.8&&!ent.ai.targetId){
           failures.push(`${id} bot ${ent.id} accepted goal on wrong floor`);
           failureDetails.push({elapsed,reason:'wrong-floor',entity:ent});
@@ -100,7 +102,7 @@ try{
     const gameplay=await canvas.screenshot({path:new URL(`gameplay-${id}.png`,output).pathname});
     assertCanvasPixels(gameplay,`${id} gameplay`);
     const overviewData=await page.evaluate(async()=>{
-      const {G}=await import('./src/state.js?v=31');
+      const {G}=await import('tactical-protocol');
       G.camera.position.set(0,48,52);G.camera.lookAt(0,0,0);G.renderer.render(G.scene,G.camera);
       return G.renderer.domElement.toDataURL('image/png').split(',')[1];
     });
@@ -116,8 +118,7 @@ try{
 
     if(id==='yunque'){
       const cleanup=await page.evaluate(async()=>{
-        const [{G},{targetRing},{startRound}]=await Promise.all([
-          import('./src/state.js?v=31'),import('./src/effects.js?v=31'),import('./src/game.js?v=31')]);
+        const {G,targetRing,startRound}=await import('tactical-protocol');
         targetRing(G.ents[0].pos,3,2600);
         const before=G.transientFX.length;
         startRound();

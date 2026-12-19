@@ -30,7 +30,7 @@ try {
   await page.click('#toAgents');
   await page.click('#roles button:nth-child(2)');
   const count=await page.locator('.agentCard:visible').count();
-  assert.ok(count>0 && count<29);
+  assert.ok(count>0 && count<30);
   await page.locator('.agentCard:visible').first().click();
   await page.waitForSelector('#buyMenu');
   await shot('mobile-shop');
@@ -82,9 +82,7 @@ try {
 
   // 固定对局位置，隔离目标操作与随机交火。
   const result=await page.evaluate(async()=>{
-    const {G}=await import('./src/state.js?v=31');
-    const {makeWeapon,applyDamage}=await import('./src/combat.js?v=31');
-    const {spawnDrop}=await import('./src/effects.js?v=31');
+    const {G,makeWeapon,applyDamage,spawnDrop}=await import('tactical-protocol');
     const p=G.player,m=G.match,sp=m.spike;
     const [a,b]=G.ents.filter(e=>e.team==='enemy');
     const [x,z]=G.map.sites.A.plant;
@@ -126,7 +124,7 @@ try {
   await step(100);
   assert.equal((await state()).mode,'live');
   await page.evaluate(async()=>{
-    const {G}=await import('./src/state.js?v=31');
+    const {G}=await import('tactical-protocol');
     G.match.score.enemy=12;
     G.match.tPhase=G.now;
     window.advanceTime(5400);

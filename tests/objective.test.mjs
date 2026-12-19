@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { advanceAction, stopAction } from '../src/objective.js';
-import { G } from '../src/state.js?v=31';
-import { atNavGoal, dropPosition } from '../src/map.js?v=31';
-import { initFX, spawnDrop } from '../src/effects.js?v=31';
+import { G } from '../src/state.js';
+import { atNavGoal, dropPosition } from '../src/map.js';
+import { initFX, spawnDrop } from '../src/effects.js';
 import { V3 } from '../src/utils.js';
 
 const spike = ()=>({actor:null, prog:0, defProg:0});

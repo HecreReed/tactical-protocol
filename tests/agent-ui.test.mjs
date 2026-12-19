@@ -6,7 +6,7 @@ import { AGENTS, AGENT_LIST } from '../src/agentCatalog.js';
 const root = new URL('../', import.meta.url);
 const source = async path => readFile(new URL(path,root),'utf8');
 
-test('every official ability declares a bot intent and a runtime handler', async () => {
+test('every ability declares a bot intent and a runtime handler', async () => {
   const runtime=await source('src/abilities.js');
   const intents=new Set(['entry','cover','control','damage','escape','heal','info','setup','weapon','ultimate']);
   for(const [id,agent] of Object.entries(AGENTS)) for(const ability of Object.values(agent.ab)){
@@ -15,16 +15,16 @@ test('every official ability declares a bot intent and a runtime handler', async
   }
 });
 
-test('agent selection renders local official portraits and ability icons', async () => {
+test('agent selection renders local portraits and ability icons', async () => {
   const [hud,icons]=await Promise.all([source('src/hud.js'),source('src/icons.js')]);
   assert.match(hud,/a\.portrait/);
   assert.match(hud,/class="portrait"/);
   assert.match(hud,/els\.agentSelect\.scrollTop\s*=\s*0/);
   assert.match(icons,/<img/);
-  assert.equal(AGENT_LIST.length,29);
+  assert.equal(AGENT_LIST.length,30);
 });
 
-test('bots use the data-driven official roster strategy', async () => {
+test('bots use the data-driven roster strategy', async () => {
   const bots=await source('src/bots.js');
   assert.match(bots,/import \{[^}]*AGENTS[^}]*\} from ['"]\.\/config\.js/);
   assert.match(bots,/function genericBotAbilities/);

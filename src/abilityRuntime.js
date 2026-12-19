@@ -11,7 +11,7 @@ export function registerUtility(store, spec){
   return utility;
 }
 
-function removeUtility(store, utility, reason){
+export function removeUtility(store, utility, reason){
   const index = store.items.indexOf(utility);
   if(index >= 0) store.items.splice(index, 1);
   utility.active = false;

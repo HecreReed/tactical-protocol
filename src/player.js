@@ -1,12 +1,13 @@
 import * as THREE from 'three';
-import { G, sens } from './state.js?v=31';
-import { V3, clamp, dirFromYawPitch, gauss, deg, lerp } from './utils.js?v=31';
-import { SKINS, AGENTS } from './config.js?v=31';
-import { curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyeH, eyePos, traceRay, applyDamage, rayWalls } from './combat.js?v=31';
-import { useAbility, startCast, confirmCast, cancelCast, steerControlledUnit, THROW_PARAMS } from './abilities.js?v=31';
-import { tracer, spawnSmoke } from './effects.js?v=31';
-import { sfx } from './audio.js?v=31';
-import { useNeonSlide } from './agentMechanics.js?v=31';
+import { G, sens } from './state.js';
+import { V3, clamp, dirFromYawPitch, gauss, deg, lerp } from './utils.js';
+import { SKINS, AGENTS, reloadSeconds } from './config.js';
+import { curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyeH, eyePos, traceRay, applyDamage, rayWalls } from './combat.js';
+import { useAbility, startCast, confirmCast, cancelCast, steerControlledUnit, THROW_PARAMS, aimPoint, smokePoint, AIM_RANGE } from './abilities.js';
+import { groundAt } from "./map.js";
+import { tracer, spawnSmoke, removeMesh } from './effects.js';
+import { sfx } from './audio.js';
+import { useNeonSlide } from './agentMechanics.js';
 
 const P = {
   recoilPitch: 0, recoilYaw: 0, bloom: 0,
@@ -20,36 +21,53 @@ export const playerView = P;
 
 let vmGroup = null, vmGun = null;
 
-export function releaseInput(){
+let cursor = null;
+export function releaseInput(keepLook=false){
+  cursor = null;
   G.keys = {};
-  G.freeLook = false;
+  if(!keepLook) G.freeLook = false;
   G.pickupPressed = false;
   G.mouse.lmb = G.mouse.rmb = false;
   G.hooks.showBoard?.(false);
   if(G.player){
     G.player.scopeToggle = false;
+    curWeapon(G.player).burst=0;
     if(G.player.channel) G.hooks.stopChannel?.(G.player);
   }
 }
 
 export function initPlayerInput(){
   G.hooks.releaseInput = releaseInput;
-  const blocked = ()=> !G.match || G.match.phase==='over' || G.paused || G.buyOpen || G.menuOpen;
-  // Pointer Lock 已知浏览器 bug：偶发超大 movementX/Y 尖峰导致视角猛跳。
-  // 过滤：突然出现且远大于上一帧的超大位移视为坏数据，用上一帧值代替。
-  let lastMX = 0, lastMY = 0;
-  const despike = (v, last)=>{
-    if(Math.abs(v) > 200 && Math.abs(v) > Math.abs(last)*4 + 120) return last;
-    return clamp(v, -400, 400);
+  G.hooks.clearView=()=>{
+    vmGroup?.removeFromParent();
+    if(vmGun)removeMesh(vmGun);
+    vmGroup=vmGun=castRing=castArc=null;
+    P.spectateIdx=P.bobT=P.lastMelee=0;
+    obsTarget=null;obsFP=false;obsPos.set(0,6,0);obsYaw=0;obsPitch=-.25;
+    G.hooks.resetAim();
   };
+  G.hooks.resetAim = ()=>{
+    P.recoilPitch=P.recoilYaw=P.bloom=P.vmKick=P.equipUntil=0;
+  };
+  const blocked = ()=> !G.match || G.match.phase==='over' || G.paused || G.buyOpen || G.menuOpen;
+  // 锁定时逐事件读取原始位移，避免高速转身时重放上一帧的输入。
+  document.addEventListener('pointerlockchange', ()=>{ cursor=null; });
+  document.addEventListener('mouseleave', ()=>{ cursor=null; });
   window.addEventListener('mousemove', e=>{
-    if(blocked() || !(G.locked || G.freeLook) || !G.player?.alive) return;
-    const mx = despike(e.movementX, lastMX);
-    const my = despike(e.movementY, lastMY);
-    lastMX = mx; lastMY = my;
-    const s = sens() * (G.player.ads && curWeapon(G.player).def.ads.scope ? .35 : 1);
-    G.player.yaw -= mx * s;
-    G.player.pitch = clamp(G.player.pitch - my * s, -1.55, 1.55);
+    const p=G.player;
+    if(blocked() || !p?.alive || !(G.locked || G.freeLook)){ cursor=null; return; }
+    let dx=e.movementX, dy=e.movementY;
+    if(!G.locked){
+      const prev=cursor;
+      cursor={x:e.clientX,y:e.clientY};
+      if(!prev) return;
+      dx=cursor.x-prev.x; dy=cursor.y-prev.y;
+    }
+    if(!Number.isFinite(dx+dy) || Math.abs(dx)>2048 || Math.abs(dy)>2048) return;
+    const zoom=p.ads ? Math.tan(deg(G.camera.fov)/2)/Math.tan(deg(G.settings.fov)/2)*G.settings.adsMul : 1;
+    const scale=sens()*zoom;
+    p.yaw -= dx*scale;
+    p.pitch = clamp(p.pitch-dy*scale,-1.55,1.55);
   });
   window.addEventListener('mousedown', e=>{
     if(blocked() || !(G.locked || G.freeLook)) return;
@@ -101,6 +119,9 @@ export function initPlayerInput(){
       }
     }
     switch(e.code){
+      case 'KeyG': G.hooks.drop?.(e.shiftKey); break;
+      case 'Digit4': case 'Digit5': case 'Digit6': G.hooks.order?.(+e.code.at(-1)-4); break;
+      case 'KeyT': G.hooks.order?.(-1); break;
       case 'KeyR': startReload(p); break;
       case 'Digit1': switchSlot(p,'primary'); break;
       case 'Digit2': switchSlot(p,'secondary'); break;
@@ -123,7 +144,7 @@ export function playerTracerColor(){ return curSkin().tracer; }
 
 function cancelSmokeMode(){
   if(!G.smokeMode) return;
-  if(G.smokeMode.ring) G.scene.remove(G.smokeMode.ring);
+  if(G.smokeMode.ring) removeMesh(G.smokeMode.ring);
   G.smokeMode = null;
 }
 
@@ -187,10 +208,12 @@ function updateCastRing(p, cm){
   const o = eyePos(p);
   const hx = -Math.sin(p.yaw), hz = -Math.cos(p.yaw);
   let pt, r = 1.2;
-  const ground = (maxD)=>{ const d = Math.min(rayWalls(o, dir, maxD), maxD); const v = o.clone().addScaledVector(dir, d); v.y = 0; return v; };
+  const ground = (maxD)=>aimPoint(p,maxD);
   switch(t){
+    case 'vectorGravity': pt=ground(AIM_RANGE[t]);r=4.5;break;
+    case 'miksPulse': pt=ground(AIM_RANGE[t]);r=5;break;
     case 'quake':      pt = V3(p.pos.x+hx*7.5, 0, p.pos.z+hz*7.5); r = 3.2; break;
-    case 'wall':       pt = V3(p.pos.x+hx*4, 0, p.pos.z+hz*4); r = 2.6; break;
+    case 'deadlockBarrier': case 'wall': pt = V3(p.pos.x+hx*4, 0, p.pos.z+hz*4); r = 2.6; break;
     case 'firewall':   pt = V3(p.pos.x+hx*5, 0, p.pos.z+hz*5); r = 1.4; break;
     case 'tripwire':   pt = ground(9); break;
     case 'turret':     pt = V3(p.pos.x+hx*1.4, 0, p.pos.z+hz*1.4); r = .9; break;
@@ -202,18 +225,20 @@ function updateCastRing(p, cm){
     case 'stimBeacon': pt = V3(p.pos.x+hx*1.2, 0, p.pos.z+hz*1.2); r = 5.5; break;
     case 'paranoia': case 'wallFlash': case 'stunWave':
       pt = V3(p.pos.x+hx*6, 0, p.pos.z+hz*6); r = 1.6; break;
-    default: pt = ground(25); break;
+    default: pt = ground(AIM_RANGE[t]||25); break;
   }
   ring.scale.setScalar(r);
-  ring.position.set(pt.x, .1, pt.z);
+  if(!AIM_RANGE[t] || t==='deadlockBarrier')pt=groundAt(pt.x,pt.z,p.pos.y+.35);
+  ring.position.copy(pt).y+=.1;
   ring.visible = true;
 }
 
 export function switchSlot(p, slot){
-  if(p.knifeUlt>0) return;
-  if(slot==='primary' && !p.weapons.primary) return;
+  if(p.knifeUlt>0 || p.channel) return;
+  if(slot==='primary' && (!p.weapons.primary || G.now<p.abilityState.primaryDisabledUntil)) return;
   p.scopeToggle = false;
   if(p.slot === slot) return;
+  curWeapon(p).burst=0;
   p.slot = slot;
   const w = curWeapon(p);
   w.reloadEnd = 0;
@@ -227,7 +252,7 @@ export function startReload(p){
   const w = curWeapon(p);
   if(w.def.cat==='melee' || w.reloadEnd > G.now) return;
   if(w.ammo >= w.def.mag || w.reserve <= 0) return;
-  w.reloadEnd = G.now + w.def.rl;
+  w.reloadEnd = G.now + reloadSeconds(w);
   sfx.reload();
 }
 
@@ -244,15 +269,7 @@ export function buildViewModel(){
     vmGroup = new THREE.Group();
     G.camera.add(vmGroup);
   }
-  if(vmGun){
-    const materials = new Set();
-    vmGun.traverse(part=>{
-      part.geometry?.dispose();
-      if(part.material) materials.add(part.material);
-    });
-    for(const material of materials) material.dispose();
-    vmGroup.remove(vmGun);
-  }
+  if(vmGun)removeMesh(vmGun);
   const w = curWeapon(p);
   const g = new THREE.Group();
   const sk = curSkin();
@@ -288,7 +305,7 @@ export function buildViewModel(){
   } else {
     // ---- 精细化枪模：按类别组装（机匣/枪管/护木/准星/弹匣/枪托/消音器等） ----
     const lenMap = {pistol:.28, smg:.42, rifle:.55, sniper:.68, heavy:.55, shotgun:.5};
-    const L = lenMap[w.def.cat] || .4;
+    const L = ({bandit:.31,shorty:.34,warden:.61,outlaw:.63})[w.id] || lenMap[w.def.cat] || .4;
     const grey = new THREE.MeshStandardMaterial({color:0x39424c, roughness:.5, metalness:.35});
     // 机匣
     const body = new THREE.Mesh(new THREE.BoxGeometry(.045,.075,L*.55), dark);
@@ -302,8 +319,22 @@ export function buildViewModel(){
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(.012,.013,L*.35,8), dark);
     barrel.rotation.x = Math.PI/2; barrel.position.set(0,.012,-L-.05);
     const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(.018,.018,.06,8), accent);
-    muzzle.rotation.x = Math.PI/2; muzzle.position.set(0,.012,-L-.2);
+    muzzle.rotation.x = Math.PI/2; muzzle.position.set(0,.012,barrel.position.z-L*.175);
     g.add(barrel, muzzle);
+    if(w.def.twin){
+      const other=barrel.clone(),cap=muzzle.clone();
+      other.position.x=cap.position.x=.018;
+      barrel.position.x=muzzle.position.x=-.018;
+      g.add(other,cap);
+    }
+    if(w.id==='warden' || w.id==='bandit'){
+      const count=w.id==='warden'?6:3;
+      for(let i=0;i<count;i++){
+        const vent=new THREE.Mesh(new THREE.BoxGeometry(.049,.009,.013),accent);
+        vent.position.set(0,.025,-L*.58-i*.023);
+        g.add(vent);
+      }
+    }
     // 准星（前柱 + 后照门）
     const fSight = new THREE.Mesh(new THREE.BoxGeometry(.006,.03,.01), dark);
     fSight.position.set(0,.055,-L-.02);
@@ -387,15 +418,15 @@ export function updatePlayer(dt){
   }
   if(steerControlledUnit(p,dt)) return;
   G.spectatingEnt = null;
-
+  if(p.slot==='primary' && G.now<p.abilityState.primaryDisabledUntil) switchSlot(p,'secondary');
   const phase = G.match?.phase;
   const canMove = phase==='buy' || phase==='live' || phase==='planted' || phase==='end';
 
-  p.crouch = !!G.keys['ControlLeft'] || !!G.keys['KeyZ'];
-  p.walking = !!G.keys['ShiftLeft'];
+  p.crouch = !!(G.keys.ControlLeft || G.keys.ControlRight || G.keys.KeyZ || G.now<p.abilityState.gravnetUntil);
+  p.walking = !!(G.keys.ShiftLeft || G.keys.ShiftRight);
   {
     const wd = curWeapon(p).def;
-    p.ads = !G.castMode && wd.cat!=='melee' && p.knifeUlt<=0 &&
+    p.ads = !G.castMode && wd.cat!=='melee' && wd.id!=='classic' && wd.id!=='shorty' && p.knifeUlt<=0 &&
       (wd.ads?.scope ? p.scopeToggle : G.mouse.rmb);
   }
 
@@ -410,9 +441,9 @@ export function updatePlayer(dt){
   let wx = (-sy*-fz + cy*fx), wz = (-cy*-fz - sy*fx);
   const l = Math.hypot(wx,wz);
   if(l>0){ wx/=l; wz/=l; }
-  const dashing = G.now < p.dashUntil;
+  let dashing = G.now < p.dashUntil;
   if(p.agent==='neon'&&p.abilityState.neonSprinting&&p.crouch&&l>0&&p.grounded&&useNeonSlide(p)){
-    p.vel.x=wx*15;p.vel.z=wz*15;p.dashUntil=G.now+.45;
+    p.vel.x=wx*15;p.vel.z=wz*15;p.dashUntil=G.now+.45;dashing=true;
   }
   if(!dashing){
     // 地面：加速 60 / 松键急停 92（CS 式急停手感，配合首发精准）；空中弱操控
@@ -421,7 +452,7 @@ export function updatePlayer(dt){
     p.vel.x = approach(p.vel.x, wx*spd, accel*dt);
     p.vel.z = approach(p.vel.z, wz*spd, accel*dt);
   }
-  if(canMove && G.keys['Space'] && p.grounded && !p.channel){
+  if(canMove && G.keys['Space'] && p.grounded && !p.channel && !(G.now<p.abilityState.gravnetUntil)){
     p.vel.y = 5.6; p.grounded = false;
   }
   // Jett被动：空中按住空格滑翔（缓降）
@@ -451,18 +482,20 @@ export function updatePlayer(dt){
       if((G.locked || G.freeLook) && G.mouse.lmb){
         G.mouse.lmb = false;
         hideCastRing();
-        confirmCast(false);
+        confirmCast(false); P.equipUntil=G.now+.24;
       } else if((G.locked || G.freeLook) && G.mouse.rmb){
         G.mouse.rmb = false;
         hideCastRing();
-        if(cm.kind==='throw') confirmCast(true);
+        if(cm.kind==='throw'||cm.def.type==='miksPulse'){ confirmCast(true); P.equipUntil=G.now+.24; }
         else cancelCast();
       }
     }
   } else hideCastRing();
 
-  const canShoot = (phase==='live'||phase==='planted') && !p.channel && G.now > P.equipUntil && !G.buyOpen && (G.locked || G.freeLook) && !G.menuOpen && !G.castMode && !G.smokeMode;
-  if(canShoot && G.mouse.lmb){
+  const canShoot = (phase==='live'||phase==='planted') && !p.channel && !(G.now<p.abilityState.dismissUntil) && G.now > P.equipUntil && !G.buyOpen && (G.locked || G.freeLook) && !G.menuOpen && !G.castMode && !G.smokeMode;
+  const fan = w.id==='classic' && G.mouse.rmb && !p.knifeUlt && !p.arrowUlt && !p.rocketUlt;
+  if(!canShoot || w.reloadEnd || !w.ammo) w.burst=0;
+  if(canShoot && (G.mouse.lmb || fan || w.burst>0)){
     if(G.now<(p.abilityState?.overdriveUntil||0)&&(p.resources?.energy||0)>0){
       if(G.now>=w.nextFire){
         w.nextFire=G.now+.1;p.resources.energy=Math.max(0,p.resources.energy-2);
@@ -473,8 +506,9 @@ export function updatePlayer(dt){
       if(G.now >= w.nextFire){
         w.nextFire = G.now + .33;
         const dir = dirFromYawPitch(p.yaw, p.pitch);
+        const kills=p.kills;
         fireShot(p, dir, {name:'锋刃', cat:'ult', dmg:{0:{h:150,b:50,l:50}}, pellets:1}, deg(.15), {sndCat:'ult', color:playerTracerColor()});
-        p.knifeUlt--;
+        if(p.kills===kills)p.knifeUlt--;
         P.vmKick = .05;
         if(p.knifeUlt<=0){ p.slot='knife'; buildViewModel(); }
       }
@@ -521,7 +555,11 @@ export function updatePlayer(dt){
         sfx.dryfire(); w.nextFire = G.now + .25;
         if(w.reserve>0) startReload(p);
       } else {
-        shootPlayer(p, w, dt);
+        if(w.id==='bulldog' && p.ads && !w.burst) w.burst=3;
+        shootPlayer(p, w, fan);
+        if(fan){ G.mouse.rmb=false; w.nextFire=G.now+.48; }
+        if(w.burst>0) w.nextFire=G.now+(--w.burst ? .06 : .32);
+        if(w.def.ads?.scope && !(w.id==='outlaw' && w.ammo)){ p.scopeToggle=false; p.ads=false; }
         if(!w.def.alt) G.mouse.lmb = false; // semi-auto: require re-click
       }
     }
@@ -530,11 +568,15 @@ export function updatePlayer(dt){
     P.lastMelee = G.now; meleeAttack(p, true); P.vmKick = .13; G.mouse.rmb = false;
   }
 
-  // recoil recovery & bloom decay
-  const rec = w.def.recoil;
-  P.recoilPitch = approach(P.recoilPitch, 0, (rec.decay||30)*8*dt);
-  P.recoilYaw = approach(P.recoilYaw, 0, (rec.decay||30)*5*dt);
-  P.bloom = approach(P.bloom, 0, 5.4*dt);
+  if((p.slot==='hunter'||p.slot==='tour') && !w.ammo){
+    switchSlot(p,p.weapons.primary && !(G.now<p.abilityState.primaryDisabledUntil)?'primary':'secondary');
+  }
+  // 只累计越过恢复延迟的时间，低帧率也保留连射间的后坐力。
+  const rest = clamp(G.now - w.lastShot - .12, 0, dt);
+  const decay = w.def.recoil.decay || 30;
+  P.recoilPitch = approach(P.recoilPitch, 0, decay*12*rest);
+  P.recoilYaw = approach(P.recoilYaw, 0, decay*5*rest);
+  P.bloom = approach(P.bloom, 0, 6*rest);
   P.vmKick = approach(P.vmKick, 0, .5*dt);
   P.camShake = approach(P.camShake, 0, 3*dt);
 
@@ -545,16 +587,9 @@ export function updatePlayer(dt){
   // 下烟模式（Omen · 原版幽影式）：瞄准指针可越过墙体投至远处地面，左键投放
   if(G.smokeMode){
     const sm = G.smokeMode;
-    if(G.now > sm.until){ cancelSmokeMode(); }
+    if(G.now>sm.until || G.now<p.suppressedUntil || !['live','planted'].includes(phase)){ cancelSmokeMode(); }
     else {
-      const dir = dirFromYawPitch(p.yaw, p.pitch);
-      const o = eyePos(p);
-      const maxD = 45;
-      // 无视墙体：向下瞄时投影到地面交点，平视/上瞄时按视角距离推远
-      let d;
-      if(dir.y < -0.04) d = clamp(-o.y/dir.y, 4, maxD);
-      else d = clamp(maxD * (1 - dir.y*1.4), 10, maxD);
-      const pt = o.clone().addScaledVector(dir, d); pt.y = 0;
+      const pt = smokePoint(p);
       if(!sm.ring){
         sm.ring = new THREE.Mesh(new THREE.RingGeometry(4.3,4.5,32),
           new THREE.MeshBasicMaterial({color:0x39d0c9, transparent:true, opacity:.85, side:THREE.DoubleSide, depthWrite:false}));
@@ -566,11 +601,11 @@ export function updatePlayer(dt){
         G.mouse.lmb = false;
         spawnSmoke(pt, 4.5, 15);   // Omen烟 15s（原版）
         const ent = sm.agent;
-        if(sm.key==='e') ent.abCd.e = G.now + sm.cd;
-        ent.ab[sm.key].n--;
+        if(sm.key==='e' && !ent.abCd.e) ent.abCd.e=G.now+sm.cd;
+        ent.ab[sm.key].n--;P.equipUntil=G.now+.24;
         G.hooks.refreshBuy?.();
         sfx.smokePop(pt.distanceTo(p.pos));
-        G.scene.remove(sm.ring);
+        removeMesh(sm.ring);
         G.smokeMode = null;
       }
     }
@@ -579,8 +614,8 @@ export function updatePlayer(dt){
   updateCamera(p, dt);
 }
 
-import { hitSpheres } from './combat.js?v=31';
-import { raySphere } from './utils.js?v=31';
+import { hitSpheres } from './combat.js';
+import { raySphere } from './utils.js';
 function traceThroughWalls(o, dir, e){
   let best = null;
   for(const s of hitSpheres(e)){
@@ -590,8 +625,10 @@ function traceThroughWalls(o, dir, e){
   return best;
 }
 
-function shootPlayer(p, w, dt){
-  w.ammo--;
+function shootPlayer(p, w, fan){
+  const rounds=fan ? Math.min(w.ammo,3) : 1;
+  w.ammo-=rounds;
+  if(w.id==='headhunter') p.ab.q.n=w.ammo;
   // 连发计数恢复期与射速挂钩：点射间稍作停顿即可找回首发精准
   const recover = clamp(w.def.fi * 1.9, .22, .5);
   if(G.now - w.lastShot > recover) w.shots = 0;
@@ -610,7 +647,7 @@ function shootPlayer(p, w, dt){
   if(G.now < p.dazeUntil) spread *= 1.8;
   // 首发精准（无畏契约式）：站稳时前几发几乎必中准星
   const firstN = w.def.cat==='sniper' ? 1 : 3;
-  const onCross = w.shots <= firstN && w.def.cat!=='shotgun';
+  const onCross = w.shots <= firstN && !w.def.pellets;
   const steady = p.grounded && moveFactor < .3;
   if(onCross && steady) spread *= [.03, .14, .32][w.shots-1] ?? 1;
   const spreadRad = deg(spread);
@@ -622,13 +659,13 @@ function shootPlayer(p, w, dt){
   const pitchOff = onCross ? vis : deg(P.recoilPitch*.01) * recScale;
 
   const dir = dirFromYawPitch(p.yaw, p.pitch);
-  fireShot(p, dir, w.def, spreadRad, {yawOff, pitchOff, color: playerTracerColor()});
+  fireShot(p, dir, fan ? {...w.def,pellets:rounds} : w.def, fan ? deg(4) : spreadRad, {yawOff, pitchOff, color: playerTracerColor()});
 
   // build up recoil
   const rec = w.def.recoil;
   P.recoilPitch = Math.min(rec.cap, P.recoilPitch + rec.perShot*(1 + w.shots*.06));
   P.recoilYaw += (Math.sin(w.shots*.9) + gauss()*.4) * rec.wander;
-  P.bloom += w.def.spread.bloom * (w.shots<=firstN ? .12 : .2);
+  P.bloom = Math.min(2.8, P.bloom + w.def.spread.bloom * (w.shots<=firstN ? .12 : .2));
   P.vmKick = Math.min(.12, P.vmKick + .035);
   P.camShake = Math.min(1, P.camShake + .25);
 }
@@ -640,7 +677,7 @@ function approach(v, target, amt){
 
 function updateCamera(p, dt){
   const cam = G.camera;
-  cam.position.set(p.pos.x, p.pos.y + eyeH(p) + (p.ads?0:Math.sin(P.bobT)*0.008), p.pos.z);
+  cam.position.set(p.pos.x, p.pos.y + eyeH(p), p.pos.z);
   const hspd = Math.hypot(p.vel.x,p.vel.z);
   if(p.grounded && hspd>1) P.bobT += dt*hspd*1.7; 
   cam.rotation.order = 'YXZ';

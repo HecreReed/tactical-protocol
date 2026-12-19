@@ -8,7 +8,7 @@ if(!response.ok) throw new Error(`agent metadata request failed: ${response.stat
 const payload = await response.json();
 const official = new Map(payload.data.map(a => [a.displayName, a]));
 
-if(AGENT_LIST.length !== 29) throw new Error(`expected 29 agents, found ${AGENT_LIST.length}`);
+const synced=AGENT_LIST.filter(id=>id!=='vector');
 
 async function request(url){
   let error;
@@ -60,9 +60,9 @@ async function syncAgent(id){
   }
 }
 
-const queue = [...AGENT_LIST];
+const queue = [...synced];
 await Promise.all(Array.from({ length:4 }, async () => {
   while(queue.length) await syncAgent(queue.shift());
 }));
 
-console.log(`Synced ${AGENT_LIST.length} official portraits and ${AGENT_LIST.length * 4} ability icons.`);
+console.log(`Synced ${synced.length} official portraits and ${synced.length * 4} ability icons.`);

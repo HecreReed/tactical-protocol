@@ -27,11 +27,11 @@ export const G = {
   keys: {},
   mouse: { lmb: false, rmb: false },
   settings: Object.assign({
-    sensMul: 1.0, fov: 71, volume: 0.5,
+    sensMul: .65, adsMul: 1, fov: 71, volume: 0.5,
     shadows: 'high',      // off | low | high
     quality: 'high',      // low | high
     diff: 0.8,
-    skin: 'default',
+    skin: 'default', quick:false, ink:'#3fe0d8', dot:false, dynamic:true, len:6, gap:5,
   }, saved),
   locked: false, freeLook: false, paused: false, pickupPressed: false,
   buyOpen: false,
