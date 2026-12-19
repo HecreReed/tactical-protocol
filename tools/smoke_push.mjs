@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {mkdir} from 'node:fs/promises';
+
+const dir=new URL('../output/push/',import.meta.url);
+await mkdir(dir,{recursive:true});
+const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader']});
+try{
+  const page=await browser.newPage({viewport:{width:1280,height:800}});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+  const key=k=>page.keyboard.press(k);
+  const shot=name=>page.screenshot({path:new URL(name+'.png',dir).pathname});
+  await page.goto(process.env.GAME_URL||'http://127.0.0.1:8080');
+  await page.click('[data-map="cloudline"]');
+  await shot('home');
+  await page.click('#toAgents');
+  await page.getByRole('heading',{name:'不死鸟',exact:true}).click();
+  const opening=await page.evaluate(async()=>{
+    const {G}=await import('tactical-protocol');
+    const m=G.match;
+    return {side:m.allySide,spawn:G.player.pos.z,carrier:m.spike.carrier.team};
+  });
+  assert.ok(['atk','def'].includes(opening.side));
+  assert.equal(await page.textContent('#buySide'),opening.side==='atk'?'进攻方':'防守方');
+  assert.equal(opening.spawn>0,opening.side==='atk');
+  assert.equal(opening.carrier,opening.side==='atk'?'ally':'enemy');
+  await page.click('[data-ab="e"]');
+  await page.click('[data-ab="q"]');
+  const abilities=await page.evaluate(()=>JSON.parse(window.render_game_to_text()).player.abilities);
+  assert.equal(abilities.e.charges,2);
+  assert.equal(abilities.q.charges,1);
+  await page.click('#buyClose');
+  await page.evaluate(async()=>{
+    const {G,startRound}=await import('tactical-protocol');
+    const m=G.match;
+    m.allySide='def';startRound();
+    G.freeLook=true;
+    for(const e of G.ents)if(e.team==='enemy')e.ai.nextThink=100;
+  });
+  await key('z');
+  assert.ok((await page.textContent('#commandList')).includes('就近前压'));
+  await key('2');await key('z');
+  assert.ok((await page.textContent('#commandList')).includes('前压 B'));
+  await shot('radio');
+  await key('9');
+  const result=await page.evaluate(async()=>{
+    const {G,applyDamage}=await import('tactical-protocol');
+    const m=G.match,cmd=m.directive;
+    const team=G.ents.filter(e=>e.ai && e.team==='ally');
+    const step=ms=>window.advanceTime(ms,false);
+    step(1100);
+    const queued=cmd.expires===Infinity && m.phase==='buy';
+    const push=team.filter(e=>cmd.scouts.includes(e.id));
+    const plan=m.plan.site;
+    m.tPhase=G.now;step(600);
+    const roles=team.filter(e=>e.ai.state==='rally').length;
+    const goals=push.map(e=>e.ai.goal.toArray());
+    const start=push.map(e=>e.pos.clone());
+    step(4400);
+    const moved=push.every((e,i)=>e.pos.distanceTo(start[i])>9 && e.pos.y>2.8);
+    applyDamage(G.player,999,null,'test','b');step(100);
+    return {queued,roles,goals,moved,planKept:plan===m.plan.site,
+      positions:push.map((e,i)=>[start[i].toArray(),e.pos.toArray(),e.ai.state,e.ai.pathI,e.ai.path.length])};
+  });
+  console.log(JSON.stringify({opening,result}));
+  assert.ok(result.queued && result.moved && result.planKept);
+  assert.equal(result.roles,2);
+  assert.ok(result.goals.every(([,y,z])=>y>2.9 && z>4));
+  assert.notDeepEqual(result.goals[0],result.goals[1]);
+  await key('z');await key('3');await key('z');await key('9');
+  const end=await page.evaluate(async()=>{
+    const {G}=await import('tactical-protocol');
+    const m=G.match;
+    window.advanceTime(400,false);
+    const order=m.directive.label;
+    const carrier=m.spike.carrier;
+    const [x,z,y]=G.map.sites.B.plant;
+    carrier.pos.set(x,y,z);carrier.grounded=true;
+    G.hooks.plantTick(carrier,4);
+    window.advanceTime(360,false);
+    return {order,phase:m.phase,cleared:!m.directive};
+  });
+  assert.deepEqual(end,{order:'前压 C',phase:'planted',cleared:true});
+  await key('z');
+  assert.ok((await page.textContent('#commandList')).includes('快速支援'));
+  assert.deepEqual(errors,[]);
+  console.log('Opening side, team spawns, purchases, live and posthumous pressure, retake passed.');
+}finally{await browser.close();}

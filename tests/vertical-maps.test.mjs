@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { G } from '../src/state.js';
 import { V3 } from '../src/utils.js';
-import { MAPS, buildColliders, buildNav, findPath, navDistance, snapToNav } from '../src/map.js';
+import { moveEntity, rayWalls } from '../src/combat.js';
+import { MAPS, dropPosition, buildColliders, buildNav, findPath, navDistance, snapToNav } from '../src/map.js';
 
-const NEW_IDS=['chongqing','meridian','orchid','iceberg','ballast','solstice'];
+const NEW_IDS=['chongqing','meridian','orchid','iceberg','ballast','solstice','cloudline'];
 
 function point3(raw){
   if(Array.isArray(raw))return V3(raw[0],raw[2]??0,raw[1]);
@@ -29,7 +30,7 @@ function tacticalPoints(md){
   return out;
 }
 
-test('catalog includes Chongqing and five new maps',()=>{
+test('catalog includes Chongqing and six original arenas',()=>{
   assert.equal(MAPS.length,NEW_IDS.length);
   assert.deepEqual(Object.keys(MAPS.find(m=>m.id==='meridian').sites),['A','B','C','D']);
   assert.deepEqual(NEW_IDS.filter(id=>!MAPS.some(map=>map.id===id)),[]);
@@ -75,3 +76,45 @@ for(const id of NEW_IDS){
     assert.deepEqual(failures,[]);
   });
 }
+
+test('Cloudline tunnels cross beneath the promenade without mixing floors',()=>{
+  const md=MAPS.find(m=>m.id==='cloudline');
+  install(md);
+  const low=V3(0,0,2),high=V3(0,3,2);
+  for(const p of [low,high]){
+    assert.equal(dropPosition(p.clone().add(V3(0,.7,0))).y,p.y);
+    assert.ok(Math.abs(snapToNav(p.clone()).y-p.y)<1e-6);
+  }
+  assert.ok(rayWalls(V3(0,1.6,2),V3(0,1,0),6)<1.1);
+  assert.ok(rayWalls(V3(0,4.6,2),V3(0,-1,0),6)<1.7);
+  const walk=(x,y,z,dx,dz,metres)=>{
+    const ent={pos:V3(x,y,z),vel:V3(dx*5,0,dz*5)};
+    for(let i=0;i<metres*12;i++)moveEntity(ent,1/60);
+    return ent.pos;
+  };
+  assert.ok(walk(-26,0,2,1,0,52).distanceTo(V3(26,0,2))<.1);
+  assert.ok(walk(0,0,16,0,-1,30).distanceTo(V3(0,0,-14))<.1);
+  assert.ok(walk(-11,0,21,0,-1,14).distanceTo(V3(-11,3,7))<.1);
+  const route=findPath(low,high);
+  assert.ok(route.length>4 && route.some(p=>p.z>=13 || Math.abs(p.x)>=24));
+  const across=findPath(V3(-20,0,2),V3(20,0,2));
+  assert.ok(across.length && across.every(p=>Math.abs(p.y-1.1)<.01));
+});
+
+test('every stair has a clear approach and can be climbed without jumping',()=>{
+  for(const md of MAPS){
+    G.colliders=buildColliders(md,md.open);G.dynColliders=[];
+    for(const s of md.stairs){
+      const axis=s.dir[1],sign=s.dir[0]==='+'?1:-1;
+      const start=V3((s.x1+s.x2)/2,0,(s.z1+s.z2)/2);
+      start[axis]=s[axis+(sign>0?'1':'2')]-sign*1.15;
+      const walker={pos:start.clone(),vel:V3()};
+      walker.vel[axis]=sign*4.5;
+      const distance=s[axis+'2']-s[axis+'1']+1.55;
+      for(let i=0;i<distance*60/4.5;i++)moveEntity(walker,1/60);
+      const end=start.clone().setY(s.h);
+      end[axis]+=sign*distance;
+      assert.ok(walker.pos.distanceTo(end)<.1,md.id+' '+s.dir+' '+start.toArray());
+    }
+  }
+});

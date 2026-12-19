@@ -7,8 +7,9 @@ const shots={
   meridian:[-3,8,36,0,7,-2],
   orchid:[-19,8,32,1,4,8],
   iceberg:[-30,7,40,-34,4,6],
-  ballast:[28,7,35,3,4,5],
-  solstice:[16,9,38,-14,3,2],
+  ballast:[-12,14,-4,-35,9,-30],
+  solstice:[18,10,38,-3,7,10],
+  cloudline:[-13,8,28,5,7,-4],
 };
 const dir=new URL('../assets/maps/',import.meta.url);
 await mkdir(dir,{recursive:true});

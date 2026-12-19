@@ -26,7 +26,7 @@ export function makeProjectile(ent,skill,opts={}){
   const steer=type==='glider'||type==='smoke';
   if(steer){v=opts.alt?speed*.58:speed;boost=0;}
   const gravity=curve||steer||type==='relay'?0:bolt||type==='suppress'?6:11;
-  const fuse=curve?.55:type==='flash'?(ent.agent==='kayo'?(opts.alt?.95:1.45):.6):
+  const fuse=curve?.6:type==='flash'?(ent.agent==='kayo'?(opts.alt?.95:1.45):.6):
     type==='glider'?2.3:type==='smoke'?1.45:type==='meddle'?.95:3.6;
   return {type,skill,owner:ent,pos,vel:dir.multiplyScalar(v).add(V3(0,boost,0)),
     born:G.now,age:0,gravity,fuse,turn:curve?(opts.alt?-1:1)*4.5:0,steer,

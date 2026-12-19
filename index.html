@@ -187,6 +187,8 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 #buyMenu{position:fixed;inset:5% max(5%,(100vw - 1120px)/2);background:rgba(10,17,24,.97);border:1px solid #314554;z-index:20;padding:0 26px 16px;overflow-y:auto;pointer-events:auto}
 #buyMenu header{display:flex;align-items:center;gap:18px;position:sticky;top:0;background:#0a1118;z-index:1;padding:16px 0;border-bottom:1px solid #314554}
 #buyMenu h1{font-size:21px;letter-spacing:4px}
+#buySide{color:var(--gold)}
+@media(max-width:600px){#buyMenu h1{font-size:0!important;letter-spacing:0}#buySide{font-size:15px}}
 #buyTimer{font-size:20px;color:var(--teal);font-variant-numeric:tabular-nums}
 #buyMoney{margin-left:auto;font-size:22px;color:var(--gold);font-weight:800}
 #buyMenu button{font-size:13px;font-weight:600;padding:9px 14px;letter-spacing:1px;cursor:pointer;border:1px solid #314554;color:var(--white);background:#131e29}
@@ -243,7 +245,8 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 .agentCard ul b{color:var(--white);white-space:normal;overflow:visible;min-width:0;flex:1}
 .agentCard ul i{color:var(--dim);font-style:normal;font-size:9px;margin-left:auto;flex:none}
 #mapCards,#diffBtns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-#mapCards{grid-template-columns:repeat(3,minmax(0,1fr))}
+#mapCards .mapCard[data-map="cloudline"]{grid-column:span 2}
+#mapCards .mapCard[data-map="cloudline"]::before{background-position:50% 48%}
 .choices #quickModes{margin:0;flex:0 0 auto}
 .choices #quickModes button{font-size:14px;min-height:43px;letter-spacing:.04em}
 .choices .stepBtns{margin-top:5px}
@@ -407,7 +410,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 {
   "imports": {
     "three": "./vendor/three/three.module.min.js",
-    "tactical-protocol": "./dist/game-OD36YWNZ.js"
+    "tactical-protocol": "./dist/game-ENQR6XU4.js"
   }
 }
 </script>
@@ -469,7 +472,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 
 <div id="buyMenu" class="hidden">
   <header>
-    <h1>购买阶段</h1><span id="buyTimer">0:30</span>
+    <h1><span id="buySide"></span> · 购买阶段</h1><span id="buyTimer">0:30</span>
     <span id="buyMoney">¥ 800</span>
     <button id="buyClose">关闭 [B]</button>
     <button id="buyReady">提前开局 [Enter]</button>

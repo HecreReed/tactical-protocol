@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {mkdir} from 'node:fs/promises';
+
+const dir=new URL('../output/ground/',import.meta.url);
+await mkdir(dir,{recursive:true});
+const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader']});
+try{
+  const page=await browser.newPage({viewport:{width:1280,height:800}});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+  const state=()=>page.evaluate(()=>JSON.parse(window.render_game_to_text()));
+  const step=ms=>page.evaluate(t=>window.advanceTime(t),ms);
+  const key=k=>page.keyboard.press(k);
+  const shot=name=>page.screenshot({path:new URL(name+'.png',dir).pathname});
+  await page.goto(process.env.GAME_URL||'http://127.0.0.1:8080');
+  await page.click('[data-map="cloudline"]');
+  await page.click('#toAgents');
+  await page.getByRole('heading',{name:'夜露',exact:true}).click();
+  await page.click('#buyClose');
+  await page.evaluate(async()=>{
+    const {G}=await import('tactical-protocol');
+    G.freeLook=true;G.match.tPhase=G.now;
+    for(const e of G.ents)if(e.ai)e.ai.nextThink=60;
+    window.advanceTime(1750,false);
+    G.player.pos.set(0,0,19);G.player.yaw=0;G.player.pitch=-.11;
+    window.advanceTime(100);
+  });
+  await key('e');await step(70);
+  assert.equal((await state()).equipped,'yoruGatecrash');
+  assert.equal((await state()).player.abilities.e.charges,1);
+  await shot('preview');
+  await key('2');await step(40);
+  assert.equal((await state()).equipped,null);
+  await key('c');await step(50);
+  assert.equal((await state()).equipped,'yoruFakeout');
+  await page.mouse.click(640,400,{button:'right'});await step(75);
+  const node=async type=>(await state()).utilities.find(u=>u.type===type);
+  assert.equal((await node('yoruFakeout')).position.z,19);
+  await key('c');await step(500);
+  assert.ok((await node('decoy')).position.z<16);
+  await shot('mirror');
+  await key('e');await step(100);
+  await page.mouse.click(640,400);await step(1300);
+  const anchor=await node('yoruGatecrash');
+  assert.ok(anchor.position.z<10 && anchor.position.y===0);
+  await key('e');await step(50);
+  const final=await state();
+  assert.ok(final.player.position.z<=anchor.position.z+.01 && final.player.position.y===0);
+  assert.equal(final.player.abilities.e.charges,0);
+  assert.equal(await node('yoruGatecrash'),undefined);
+  await shot('tunnel');
+  assert.deepEqual(errors,[]);
+  console.log('Equip, cancel, park, decoy, moving gate and tunnel teleport passed.');
+}finally{await browser.close();}

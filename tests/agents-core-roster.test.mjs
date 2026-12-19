@@ -78,3 +78,15 @@ test('KAY/O enters a revivable downed state during NULL/cmd', () => {
   assert.equal(kayo.channel, 'downed');
   assert.equal(kayo.abilityState.downedUntil, 35);
 });
+
+test('Phoenix buys Hot Hands on Q and recharges one E flash per two kills',()=>{
+  const {q,e}=AGENTS.phoenix.ab;
+  assert.deepEqual([q.type,q.cost,q.start],['hotHands',200,0]);
+  assert.deepEqual([e.type,e.max,e.start,e.free],['flash',2,1,true]);
+  const p=ent('phoenix');
+  p.ab.e.def=e;
+  for(const n of [0,1,1,2,2,2]){
+    handleAgentKill(p,{},0);
+    assert.equal(p.ab.e.n,n);
+  }
+});

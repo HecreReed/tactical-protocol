@@ -81,7 +81,7 @@ try{
       }
       for(const ent of state.entities){
         if(!ent.ai)continue;
-        (ent.team==='ally'?attackStates:defenseStates).add(ent.ai.state);
+        ((ent.team==='ally')===(state.allySide==='atk')?attackStates:defenseStates).add(ent.ai.state);
         if(!ent.ai.goal)continue;
         const horizontal=Math.hypot(ent.x-ent.ai.goal.x,ent.z-ent.ai.goal.z);
         // 快照只保留一位小数，按分米比较，避免 3.6 - 2.8 被判作超过 0.8 米。

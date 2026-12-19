@@ -1,3 +1,4 @@
+import {castGate,castMirror} from './groundUtility.js';
 import { aimLaunch,LAUNCH, makeProjectile, stepFlight, isBolt } from './flight.js';
 import * as THREE from 'three';
 import { G } from './state.js';
@@ -63,11 +64,11 @@ export function smokePoint(ent){
 }
 
 // ---------- 闪光 ----------
-export function popFlash(point, owner){
+export function popFlash(point, owner, enemiesOnly=false){
   flashFX(point);
   sfx.flashPop(G.player? point.distanceTo(G.player.pos):0);
   for(const e of G.ents){
-    if(!e.alive) continue;
+    if(!e.alive || (enemiesOnly && e.team===owner.team)) continue;
     if(isDebuffImmune(e,G.now)) continue;
     const eye = eyePos(e);
     const d = eye.distanceTo(point);
@@ -368,6 +369,7 @@ export function updateDeployables(dt){
 export function canRecast(ent,type){
   const a=ent.abilityState;
   switch(type){
+    case 'yoruFakeout': return !!a.mirror?.active;
     case 'skyeGuidingLight': return !!a.glider;
     case 'razeBlastPack': return !!a.blastPack;
     case 'toxicSmoke': case 'toxicWall': case 'cypherCage': return !!a[type];
@@ -434,7 +436,7 @@ function spawnControlledScout(ent, scoutType, duration, speed=7){
     pos:eyePos(ent).clone().addScaledVector(dir,.9), vel:dir.clone().multiplyScalar(speed),
     born:G.now, until:G.now+duration, nextPing:G.now+.5 };
   G.projectiles.push(unit);
-  if(ent.isPlayer && !['decoy','dizzy','wingman','seeker'].includes(scoutType)){
+  if(ent.isPlayer && !['dizzy','wingman','seeker'].includes(scoutType)){
     beginControl(G,ent,unit,unit.until);
     G.hooks.hudMsg?.('WASD 移动 · 左键行动 · 右键退出');
   }
@@ -450,9 +452,14 @@ export function useAbility(ent, key){
 const EQUIP_THROW = new Set(Object.keys(LAUNCH));
 export const AIM_RANGE = {
   vectorGravity:26, miksPulse:22, cypherTrapwire:9, chamberTrademark:10, vyseShear:10, vyseArcRose:18, vetoInterceptor:9,
-  fadeSeize:22, deadlockSensor:10, deadlockBarrier:4, alarmBot:8, toxicSmoke:40,
+  cypherSpycam:16,chamberRendezvous:8,vetoCrosscut:14,harborStormSurge:24,harborCove:30,
+  reynaLeer:20,fadeHaunt:30,fadeSeize:22, deadlockSensor:10, deadlockBarrier:4, alarmBot:8, toxicSmoke:40,
 };
-const EQUIP_AIM = new Set(['wall','firewall','quake','paranoia','wallFlash','stunWave','shadowStep','turret','heal','toxicWall','stimBeacon','boomBot',...Object.keys(AIM_RANGE)]);
+export const SCOUT_EQUIP={
+  sovaDrone:'sova',skyeTrailblazer:'trailblazer',tejoDrone:'tejo',fadeProwler:'prowler',
+  gekkoWingman:'wingman',gekkoDizzy:'dizzy',cypherSpycam:'camera',
+};
+const EQUIP_AIM = new Set(['yoruFakeout','yoruGatecrash',...Object.keys(SCOUT_EQUIP),'wall','firewall','quake','paranoia','wallFlash','stunWave','shadowStep','turret','heal','toxicWall','stimBeacon','boomBot',...Object.keys(AIM_RANGE)]);
 
 export function startCast(ent, key){
   if(G.castMode){
@@ -482,6 +489,8 @@ export function castHint(cm){
   if(t==='skyeGuidingLight')return '左键起飞 · 按住 E 引导 · 再按 E 引爆';
   if(t==='wall'||t==='deadlockBarrier')return '右键旋转屏障 · 左键部署';
   if(t==='heal')return '左键治疗瞄准的队友 · 右键自疗';
+  if(t==='yoruFakeout')return '左键放出假人 · 右键预留 · 再按 C 启动';
+  if(t==='yoruGatecrash')return '左键前送 · 右键留在脚下 · 再按 E 传送';
   if(t==='miksPulse')return '左键震荡 · 右键治疗';
   if(t==='tejoDelivery')return '左键触发 · 右键弹射';
   return cm.def.hint+' · '+(cm.kind==='throw'?'左键投掷 · 右键低抛':'左键释放 · 右键收回');
@@ -1076,9 +1085,8 @@ export function performAbility(ent, key, slot, def, opts={}){
       if(ent.abilityState.waylayAnchor){if(!returnToLightAnchor(ent,'waylay',G.now)){used=false;break;}ent.resistUntil=G.now+.5;used=false;sfx.teleport(0);}else{placeReturnAnchor(ent,'waylay',G.now+12);if(ent.isPlayer)G.hooks.hudMsg?.('再次按 E 返回锚点');}break;
     case 'waylayConvergent': ent.stimUntil=G.now+10;coneDaze(ent,26,.6,3);break;
     // ---- Yoru ----
-    case 'yoruFakeout': {const unit=spawnControlledScout(ent,'decoy',10,6);unit.vel=dirFromYawPitch(ent.yaw,0).multiplyScalar(6);break;}
-    case 'yoruGatecrash':
-      if(ent.abilityState.yoruAnchor){if(!returnToLightAnchor(ent,'yoru',G.now)){used=false;break;}used=false;sfx.teleport(0);}else{placeReturnAnchor(ent,'yoru',G.now+30);if(ent.isPlayer)G.hooks.hudMsg?.('再次按 E 传送');}break;
+    case 'yoruFakeout': return castMirror(ent,opts.alt,popFlash);
+    case 'yoruGatecrash': return castGate(ent,opts.alt);
     case 'yoruDrift': ent.abilityState.dismissUntil=G.now+8;ent.abilityState.driftUntil=G.now+8;ent.speedMul=1.25;sfx.ultReady();break;
   }
   return used;
@@ -1273,9 +1281,9 @@ export function updateProjectiles(dt){
         p.onFinish?.();
         removeProjectileVisual(p); G.projectiles.splice(i,1); continue;
       }
-      const kind=p.scoutType,grounded=['wingman','trailblazer','thrash','prowler','decoy'].includes(kind);
+      const kind=p.scoutType,grounded=['wingman','trailblazer','thrash','prowler'].includes(kind);
       if(grounded){
-        p.pos.y=dropPosition(p.pos).y+(kind==='decoy'?.84:.52);
+        p.pos.y=dropPosition(p.pos).y+.52;
         p.vel.y=0;
       }
       const dir=p.vel.clone(),step=dir.length()*dt;
@@ -1306,7 +1314,7 @@ export function updateProjectiles(dt){
               p.target.revealedUntil=G.now+4;p.target.dazeUntil=G.now+2.2;p.until=G.now;
             }else p.vel.copy(to).normalize().multiplyScalar(9);
           }
-        }else if(kind!=='decoy' && !p.owner.isPlayer){
+        }else if(!p.owner.isPlayer){
           revealArea(p.pos,7,1.2,p.team,true);p.nextPing=G.now+.9;
         }
       }

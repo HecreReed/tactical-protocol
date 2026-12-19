@@ -39,6 +39,7 @@ function initThree(){
     camera.aspect = innerWidth/innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(innerWidth, innerHeight);
+    if(G.paused && G.match)renderer.render(scene,camera);
   });
 
   G.hooks.applyGraphics = applyGraphics;
@@ -191,7 +192,7 @@ window.render_game_to_text = () => {
   const payload={
     coordinateSystem:'x east-west, y up, z north-south; positions are world meters',
     mode:G.match?.phase||'agent-select',map:G.map?.id||null,
-    radio:G.radioOpen,order:G.match?.directive?.label||null,
+    allySide:G.match?.allySide||null,radio:G.radioOpen,order:G.match?.directive?.label||null,
     paused:G.paused,buyOpen:G.buyOpen,menuOpen:G.menuOpen,locked:G.locked,freeLook:G.freeLook,
     remaining:Math.max(0,+((G.match?.tPhase||0)-G.now).toFixed(2)),
     observer:G.observerTarget?{id:G.observerTarget.id,firstPerson:!!G.spectatingEnt}:null,
@@ -216,7 +217,9 @@ window.render_game_to_text = () => {
         pathIndex:e.ai.pathI,pathLength:e.ai.path.length,stuck:+(e.ai.stuckT||0).toFixed(2),
         contact:+(e.ai.contactMemory?.confidence||0).toFixed(2),targetId:e.ai.target?.id||null,
         channel:e.channel||null}:null})),
-    utilities:G.utilities.items.map(u=>({id:u.id,type:u.type,team:u.team,hp:u.hp,active:u.active})),
+    equipped:G.castMode?.def.type||null,
+    utilities:G.utilities.items.map(u=>({id:u.id,type:u.type,team:u.team,hp:u.hp,active:u.active,
+      position:u.foot?{x:u.foot.x,y:u.foot.y,z:u.foot.z}:undefined})),
   };
   return JSON.stringify(payload);
 };

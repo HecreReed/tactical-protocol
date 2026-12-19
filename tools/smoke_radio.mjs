@@ -25,10 +25,14 @@ try{
   await page.click('#planBtn');
   await page.locator('.mapCard').filter({hasText:'子午环'}).click();
   await page.click('#toAgents');
-  await page.locator('.agentCard').filter({hasText:'Vector'}).click();
+  await page.locator('.agentCard').filter({hasText:'遐思'}).click();
   await page.waitForSelector('#buyMenu');
   await key('z');
   assert.equal((await state()).radio,false);
+  await page.evaluate(async()=>{
+    const {G,startRound}=await import('tactical-protocol');
+    if(G.match.allySide==='def'){G.match.allySide='atk';G.match.round=0;startRound();}
+  });
   await page.click('#buyClose');
   await key('z');
   assert.equal(await page.locator('#commandList > div').count(),10);

@@ -12,7 +12,7 @@ try{
   await page.goto(process.env.GAME_URL||'http://127.0.0.1:8080');
   await page.click('#toAgents');
   for(const id of AGENT_LIST){
-    const name=AGENTS[id].name;
+    const name=AGENTS[id].displayName;
     const result=await page.evaluate(async({name,world})=>{
       const {G,startRound}=await import('tactical-protocol');
       G.settings.quality='low';G.settings.shadows='off';
@@ -21,6 +21,9 @@ try{
         window.dispatchEvent(new KeyboardEvent('keydown',{code,cancelable:true}));
         window.dispatchEvent(new KeyboardEvent('keyup',{code}));
       };
+      const mouse=(event,button=0)=>window.dispatchEvent(new MouseEvent(event,{
+        button,buttons:event==='mousedown'?(button===0?1:2):0,cancelable:true,
+      }));
       const step=window.advanceTime;
       const failures=[];
       document.querySelectorAll('.agentCard').forEach(card=>{
@@ -37,6 +40,7 @@ try{
         const slot=p.ab[k],type=slot.def.type;
         const mate=G.ents.find(e=>e.team===p.team&&e!==p);
         const foe=G.ents.find(e=>e.team!==p.team);
+        p.pos.set(0,0,59.4);p.yaw=0;
         p.ult=9;p.hp=45;slot.n=slot.def.max;p.pitch=-.22;
         mate.hp=45;mate.pos.copy(p.pos);mate.pos.x+=1;
         foe.pos.copy(p.pos);foe.pos.z-=5;
@@ -46,6 +50,13 @@ try{
         if(type==='rez'||type==='cypherNeuralTheft'){
           const ent=type==='rez'?mate:foe;
           ent.alive=false;ent.hp=0;G.corpses.push({ent,pos:ent.pos.clone(),diedAt:G.now});
+        }
+        if(k==='c'){
+          p.pitch=-1.45;
+          mouse('mousedown');step(120,false);key('KeyC');step(80,false);
+          if(slot.n!==slot.def.max||G.castMode||G.controlMode||G.menuOpen||G.smokeMode)
+            failures.push({type,reason:'fire armed or spent C'});
+          mouse('mouseup');p.pitch=-.22;
         }
         key('Key'+k.toUpperCase());
         if(type==='jettTailwind')key('KeyE');
@@ -57,9 +68,10 @@ try{
         }
         if(G.castMode||G.smokeMode){
           step(20);
-          if(type==='heal')G.mouse.rmb=true;
-          else G.mouse.lmb=true;
-          if(type==='shock'||type==='recon'){step(280,false);G.mouse.lmb=false;}
+          const button=type==='heal'?2:0;
+          mouse('mousedown',button);
+          if(type==='shock'||type==='recon')step(280,false);
+          mouse('mouseup',button);
         }
         step(75);
         const valid=k==='x'?p.ult===0:

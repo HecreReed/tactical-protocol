@@ -1,3 +1,4 @@
+import { landmarks } from './landmarks.js';
 import { buildChongqing } from './skyline.js';
 import * as T from 'three';
 
@@ -8,7 +9,8 @@ const palettes={
   orchid:   ['court',0xf0ddba,0xa74034,0x234757,0xffbd4a,'tile'],
   iceberg:  ['ridge',0xd3e4ef,0x355577,0x506582,0x29c2f7,'snow'],
   ballast:  ['port',0xc6cdca,0x314960,0x27627e,0xff812c,'deck'],
-  solstice: ['court',0xe7bc9b,0x713e59,0x4c385b,0xff8841,'terrace'],
+  cloudline:['skyport',0xe4e8ed,0x29405f,0x497697,0xffb950,'deck'],
+  solstice: ['sundial',0xe7bc9b,0x713e59,0x4c385b,0xff8841,'terrace'],
 };
 
 export function surfaceTheme(id){ return palettes[id][5]; }
@@ -119,6 +121,7 @@ function panelTexture(court,port){
 
 export function buildScenery(scene,md,walls,size,steps,maps){
   const [style,plaster,wood,roof,accent]=palettes[md.id];
+  const cloud=style==='skyport', sundial=style==='sundial';
   const court=style==='court', ridge=style==='ridge', port=style==='port';
   let seed=[...md.id].reduce((n,c)=>n*31+c.charCodeAt(0),1)>>>0;
   const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
@@ -246,7 +249,19 @@ export function buildScenery(scene,md,walls,size,steps,maps){
         add(edge,2.24,.18,.74,2.22,.045,0xffffff,cloth);
         add(edge,3.42,.16,1,.1,.19,wood);
       }
-      if(court){
+      if(cloud){
+        add(u,H-.57,.14,w-.44,.12,.14,0xffb949);
+        add(u,H+.11,-.25,w+.02,.24,1.08,0xf3f1e1);
+        add(u,H+.02,.32,w,.09,.1,0xadfbff,lit);
+        if(paint>.62){
+          for(const s of [-1,1])add(u+s*(w/2-.29),1.6,.12,.13,2.1,.1,0x54879d,solid,-s*.16);
+        }
+      }else if(sundial){
+        add(u,H+.22,-.15,w,.64,.7,wood);
+        for(let i=-w/2+.46;i<w/2;i+=1.05)add(u+i,H+.69,-.15,.55,.53,.68,plaster);
+        add(u,H-.18,.13,w,.12,.27,accent);
+        for(const side of [-1,1])add(u+side*(w/2-.25),H-.85,.04,.28,1.7,.2,plaster);
+      }else if(court){
         add(u,H+.08,-.36,w+.025,.24,1.64,roof);
         add(u,H+.25,-.69,w+.025,.17,1.15,roof);
         add(u,H+.39,-.91,w+.025,.15,.56,roof);
@@ -279,7 +294,7 @@ export function buildScenery(scene,md,walls,size,steps,maps){
           if(paint<.38) add(u,H+.49,-.28,w,.18,.18,accent);
         }
       }
-      if(outer && w>4 && paint>.66){
+      if(!cloud && outer && w>4 && paint>.66){
         const dx=ax-sn*1.74,dz=az-cs*1.74;
         if([[-1,-1],[1,1],[-1,1],[1,-1]].some(([a,b])=>md.open.some(([x1,z1,x2,z2])=>dx+a*1.4>=x1&&dx+a*1.4<=x2&&dz+b*1.4>=z1&&dz+b*1.4<=z2)))continue;
         const h=2.5+rnd()*1.7;
@@ -342,12 +357,13 @@ export function buildScenery(scene,md,walls,size,steps,maps){
   for(const [k,site] of Object.entries(md.sites)){
     const [l,t,r,b]=site.rect, x=(l+r)/2,z=(t+b)/2;
     const color=0xffcf73;
-    for(const side of [l,r])part(side,.012,z,.14,.023,b-t,color,0,0,lit);
-    for(const side of [t,b])part(x,.012,side,r-l,.023,.14,color,0,0,lit);
+    const level=md.platforms.find(([x1,z1,x2,z2])=>x1<=l && x2>=r && z1<=t && z2>=b)?.[4]||0;
+    for(const side of [l,r])part(side,level+.024,z,.14,.023,b-t,color,0,0,lit);
+    for(const side of [t,b])part(x,level+.024,side,r-l,.023,.14,color,0,0,lit);
     for(const side of [t,b])for(let i=l+.5;i<r-.4;i+=1.6)
-      part(i,.014,side+(side===t?.36:-.36),.7,.025,.13,color);
+      part(i,level+.025,side+(side===t?.36:-.36),.7,.025,.13,color);
     const decal=new T.Mesh(new T.PlaneGeometry(5,5),new T.MeshBasicMaterial({map:maps.letter(k),transparent:true,depthWrite:false,toneMapped:false}));
-    decal.rotation.x=-Math.PI/2;decal.position.set(site.plant[0],(site.plant[2]||0)+.018,site.plant[1]);scene.add(decal);
+    decal.rotation.x=-Math.PI/2;decal.position.set(site.plant[0],(site.plant[2]||0)+.032,site.plant[1]);scene.add(decal);
     if(md.id==='meridian'){
       const color={A:0xff765f,B:0x42f1dd,C:0xffbe55,D:0xc49aff}[k];
       const beacon=new T.TorusGeometry(3,.13,6,48);
@@ -359,7 +375,14 @@ export function buildScenery(scene,md,walls,size,steps,maps){
 
   // 远景按区域塑造天际线，地标在可走区外。
   function landmark(x,z,h){
-    if(court){
+    if(sundial){
+      part(x,h/2,z,10,h,10,plaster);
+      part(x,h,z,11,.84,11,wood);
+      part(x,h+3,z,7,6,7,roof);
+      part(x,h+6,z,7.8,.36,7.8,accent);
+      part(x,h+7,z,5,5,5,0x439695,0,0,solid,rock);
+      part(x,h+11,z,.16,6,.16,accent);
+    }else if(court){
       const stories=Math.max(2,Math.floor(h/4));
       for(let j=0;j<stories;j++){
         const y=4*j,w=11-j*.77;
@@ -397,6 +420,7 @@ export function buildScenery(scene,md,walls,size,steps,maps){
       part(x,h+6,z,.29,7,.29,shade);
     }
   }
+  landmarks(md.id,{part,lit,solid,plaque,rnd});
   const night=md.id==='chongqing';
   if(night)scene.userData.transit=buildChongqing(scene,part,lit,texture,rnd);
   if(md.id==='meridian'){
@@ -407,16 +431,16 @@ export function buildScenery(scene,md,walls,size,steps,maps){
       part(sign*15,14,-3,.16,9,.16,accent,0,0,lit);
     }
   }
-  if(!night)for(let i=0;i<50;i++){
+  if(!night&&!cloud)for(let i=0;i<50;i++){
     const a=i*Math.PI*2/50;
     const r=135+rnd()*39,h=12+rnd()*(ridge?33:20);
     part(Math.cos(a)*r,0,Math.sin(a)*r,24+rnd()*21,h,34,0x698196,a,.16,solid,rock);
   }
-  if(!night)for(const sign of [-1,1]){
+  if(!night&&!cloud)for(const sign of [-1,1]){
     for(const x of [-56,9,54])landmark(x*sign,sign*88,(20+12*rnd())*(style==='city'?1.8:port?1.46:1));
     for(const z of [-43,28])landmark(sign*88,z,18+9*rnd());
   }
-  if(!night)for(let i=0;i<64;i++){
+  if(!night&&!cloud)for(let i=0;i<64;i++){
     const x=(rnd()-.5)*123,z=(rnd()-.5)*118;
     const padding=style==='city'?6.8:1.4;
     if(md.open.some(([l,t,r,b])=>x>=l-padding&&x<=r+padding&&z>=t-padding&&z<=b+padding))continue;

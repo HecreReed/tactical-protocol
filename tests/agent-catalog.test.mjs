@@ -12,6 +12,10 @@ const EXPECTED_NAMES = [
 
 test('catalog contains the playable roster', () => {
   assert.equal(AGENT_LIST.length, 30);
+  assert.equal(new Set(AGENT_LIST.map(id=>AGENTS[id].displayName)).size,30);
+  for(const id of AGENT_LIST)assert.match(AGENTS[id].displayName,/^(?:\p{Script=Han}+|K\/O)$/u,id);
+  assert.equal(AGENTS.vector.displayName,'遐思');
+  assert.equal(AGENTS.phoenix.displayName,'不死鸟');
   assert.deepEqual(AGENT_LIST.map(id => AGENTS[id].name).sort(), EXPECTED_NAMES);
 });
 

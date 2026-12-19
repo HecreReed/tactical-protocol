@@ -353,6 +353,21 @@ function weaponProfile(w){
   return '<svg class="profile" aria-hidden="true" viewBox="0 0 100 32"><path fill="currentColor" d="'+receiver+barrel+mag+'"/></svg>';
 }
 
+function markLevels(g,map){
+  g.save();
+  g.fillStyle='#eab45c';
+  for(const {x1,z1,x2,z2} of map.stairs)g.fillRect(x1,z1,x2-x1,z2-z1);
+  g.strokeStyle='#5df7eb';
+  g.lineWidth=1.05;
+  g.setLineDash([2,1.35]);
+  for(const path of map.tunnels||[]){
+    g.beginPath();
+    for(const [x,z] of path)g.lineTo(x,z);
+    g.stroke();
+  }
+  g.restore();
+}
+
 function drawMapPreview(map){
   const canvas = $('mapPreview'), ctx = canvas.getContext('2d');
   const k = canvas.width/WORLD;
@@ -367,6 +382,7 @@ function drawMapPreview(map){
   ctx.fillStyle = '#101e29';
   map.innerWalls.forEach(rect);
   for(const [x,z,size] of map.crates) ctx.fillRect(x-size/2,z-size/2,size,size);
+  markLevels(ctx,map);
   ctx.font = 'bold 6px Arial';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -393,6 +409,7 @@ function drawMapPreview(map){
 }
 
 // ---------- 开局选择（两步式：先选图 → 再选特工） ----------
+const roles={all:'全部',Duelist:'决斗',Initiator:'先锋',Controller:'控场',Sentinel:'哨卫'};
 export function showAgentSelect(cb){
   const toStep = (n)=>{
     els.stepMaps.classList.toggle('hidden', n!==1);
@@ -440,6 +457,7 @@ export function showAgentSelect(cb){
     const card = document.createElement('button');
     card.className = 'mapCard' + (i===0?' sel':'');
     card.title = m.desc;
+    card.dataset.map=m.id;
     card.style.setProperty('--tile','url("./assets/maps/'+m.id+'.jpg")');
     card.setAttribute('aria-pressed', i===0);
     card.innerHTML = `<span>${Object.keys(m.sites).length+' 点'}</span><h3>${m.name}</h3>`;
@@ -467,7 +485,6 @@ export function showAgentSelect(cb){
     els.diffBtns.appendChild(b);
   });
   // 特工
-  const roles = {all:'全部',Duelist:'决斗',Initiator:'先锋',Controller:'控场',Sentinel:'哨卫'};
   for(const [role,label] of Object.entries(roles)){
     const button = document.createElement('button');
     button.textContent = label;
@@ -483,12 +500,13 @@ export function showAgentSelect(cb){
     const card = document.createElement('div');
     card.className = 'agentCard';
     card.dataset.role = a.role;
+    card.dataset.agent=key;
     card.tabIndex = 0;
     card.onkeydown = e=>{
       if(e.code==='Enter' || e.code==='Space'){ e.preventDefault(); card.click(); }
     };
     card.style.setProperty('--ac', '#'+a.color.toString(16).padStart(6,'0'));
-    card.innerHTML = `<img class="portrait" src="${a.portrait}" alt="${a.name}"><h2>${a.name}</h2><div class="role">${roles[a.role]} · ${a.desc}</div>
+    card.innerHTML = `<img class="portrait" src="${a.portrait}" alt="${a.displayName}"><h2>${a.displayName}</h2><div class="role">${roles[a.role]} · ${a.desc}</div>
       <ul>
         <li>${abilityIcon(a.ab.c)}<span class="k">C</span><b>${a.ab.c.name}</b></li>
         <li>${abilityIcon(a.ab.q)}<span class="k">Q</span><b>${a.ab.q.name}</b></li>
@@ -542,6 +560,7 @@ function buildBuyMenu(){
   const p = G.player; if(!p) return;
   els.buyMoney.textContent = `¥ ${p.money}`;
   const m = G.match;
+  $('buySide').textContent=m.allySide==='atk'?'进攻方':'防守方';
   const cats = [
     ['pistol','副武器'],['smg','冲锋枪'],['shotgun','霰弹枪'],
     ['rifle','步枪'],['sniper','狙击枪'],['heavy','重机枪'],
@@ -583,9 +602,10 @@ function buildBuyMenu(){
     ${armor('l','轻型护甲',25,L_ARMOR_COST)}
     ${armor('h','重型护甲',50,H_ARMOR_COST)}
   </div></div>`;
-  rhtml += `<div class="bcat"><h3>技能 — ${a.name}</h3><div class="bgrid">`;
-  for(const k of ['c','q']){
+  rhtml += `<div class="bcat"><h3>技能 — ${a.displayName}</h3><div class="bgrid">`;
+  for(const k of ['c','q','e']){
     const ab = p.ab[k], d = ab.def;
+    if(k==='e' && !d.cost)continue;
     const full = ab.n >= d.max;
     const abSellable = ab.boughtRound===m.round && ab.boughtN>0 && ab.n>0;
     rhtml += `<div class="bitem abitem ${full?'owned':p.money<d.cost?'noafford':''} ${abSellable?'sellable':''}" data-ab="${k}">
@@ -671,10 +691,10 @@ function showBoard(show){
   els.sbBody.innerHTML = rows.map(e=>{
     const w = e.weapons.primary?.def.name || e.weapons.secondary?.def.name || '';
     const a = AGENTS[e.agent];
-    const label = e.isPlayer ? `${a.name}（你）` : a.name;
+    const label = e.isPlayer ? `${a.displayName}（你）` : a.displayName;
     return `<tr class="${e.isPlayer?'me':''} ${e.alive?'':'dead'}">
       <td class="${e.team==='ally'?'tAlly':'tEnemy'}">${label}</td>
-      <td>${a.role}</td><td>${e.kills}</td><td>${e.deaths}</td>
+      <td>${roles[a.role]}</td><td>${e.kills}</td><td>${e.deaths}</td>
       <td>¥${e.money}</td><td>${w}</td></tr>`;
   }).join('');
 }
@@ -712,6 +732,9 @@ export function renderMinimapStatic(){
     g.fillStyle = r.type==='wall' ? '#26333d' : r.type==='plat' ? '#3a4f5c' : '#31414d';
     g.fillRect((r.x1+off)*k, (r.z1+off)*k, (r.x2-r.x1)*k, (r.z2-r.z1)*k);
   }
+  g.save();g.translate(off*k,off*k);g.scale(k,k);
+  markLevels(g,G.map.data);
+  g.restore();
   g.fillStyle = 'rgba(127,208,212,.15)';
   for(const key of Object.keys(G.map.sites)){
     const s = G.map.sites[key];
@@ -756,6 +779,13 @@ function drawMinimap(){
     if(m.spike.state==='planted'){ g.beginPath(); g.arc(x,y,6+Math.sin(G.now*6)*2,0,7); g.stroke(); }
   }
   const reference=G.player?.alive?G.player:G.observerTarget||G.spectatingEnt;
+  if(reference && G.map.data.tunnels?.length){
+    const {x,y,z}=reference.pos;
+    const below=G.map.data.bridges.some(([l,t,r,b,h])=>x>=l && x<=r && z>=t && z<=b && y<h-1.8);
+    g.fillStyle='#0d2037ef';g.fillRect(4,207,74,19);
+    g.font='bold 12px sans-serif';g.fillStyle=below?'#5df7eb':'#ffcf77';
+    g.fillText(below?'地道  L0':y>2.6?'高架  L1':'地面  L0',11,221);
+  }
   for(const e of G.ents){
     if(!e.alive || (e.team==='enemy' && !visCache.list.includes(e)))continue;
     const [x,y]=P(e.pos);
@@ -767,6 +797,15 @@ function drawMinimap(){
     if(m.spike.carrier===e){
       g.strokeStyle='#ffd575';g.lineWidth=1.5;g.strokeRect(x-5,y-5,10,10);
     }
+  }
+  for(const node of G.utilities.items){
+    if(node.ownerId!==G.player?.id || !['yoruGatecrash','yoruFakeout','decoy'].includes(node.type))continue;
+    const [x,y]=P(node.pos);
+    g.fillStyle='#87caff';g.strokeStyle='#091a37';g.lineWidth=2;
+    g.font='bold 12px monospace';
+    const label=node.type==='yoruGatecrash'?'E':'C';
+    g.strokeText(label,x+3,y-3);g.fillText(label,x+3,y-3);
+    g.beginPath();g.arc(x,y,2.5,0,7);g.fill();
   }
   // player wedge
   const p=G.player?.alive?G.player:!G.observer&&G.observerTarget;
@@ -831,13 +870,13 @@ export function updateHUD(){
   $('radioHint').classList.toggle('hidden',!radio || G.radioOpen);
   const cmd=m.directive;
   const orderText=cmd?cmd.label+(Number.isFinite(cmd.expires)?' · '+Math.ceil(cmd.expires-G.now)+'s':
-    cmd.site&&cmd.key>6?' · '+cmd.site:''):'小队指令';
+    cmd.site&&cmd.key>6&&!cmd.scouts?' · '+cmd.site:''):'小队指令';
   if($('radioLabel').textContent!==orderText)$('radioLabel').textContent=orderText;
   updateOverlays(p);
   // 站在烟雾里：全屏烟雾遮罩（修复烟内能看到外面的 bug）
   if(els.smokeFog){
     let inSmoke = false;
-    if(G.camera){
+    if(G.camera && (m.phase==='live'||m.phase==='planted')){
       const {x:ex,y:ey,z:ez}=G.camera.position;
       for(const s of G.smokes){
         if(s.axis)continue;

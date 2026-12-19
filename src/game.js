@@ -25,7 +25,7 @@ export function startMatch(agentKey, observer=false){
     round: 0, phase: 'buy', tPhase: 0,
     score: { ally: 0, enemy: 0 },
     loss: { ally: 0, enemy: 0 },
-    allySide: 'atk',
+    allySide: pick(['atk','def']),
     diff: G.settings.diff,
     spike: { state:'none', carrier:null, pos:V3(), site:null, explodeAt:0, prog:0, defProg:0, actor:null },
     plan: { site: 'A', t: 0 },
@@ -41,7 +41,7 @@ export function startMatch(agentKey, observer=false){
     G.player = null;
     const allyAgents = shuffle([...AGENT_LIST]).slice(0,5);
     allyAgents.forEach((ag,i)=>{
-      const b = makeEnt({ name:AGENTS[ag].name, team:'ally', agent:ag });
+      const b = makeEnt({ name:AGENTS[ag].displayName, team:'ally', agent:ag });
       initAbilities(b); initBotAI(b, i);
       buildBody(b);
       G.ents.push(b);
@@ -55,7 +55,7 @@ export function startMatch(agentKey, observer=false){
 
     const allyAgents = shuffle(AGENT_LIST.filter(a=>a!==agentKey)).slice(0,4);
     allyAgents.forEach((ag,i)=>{
-      const b = makeEnt({ name:AGENTS[ag].name, team:'ally', agent:ag });
+      const b = makeEnt({ name:AGENTS[ag].displayName, team:'ally', agent:ag });
       initAbilities(b); initBotAI(b, i);
       buildBody(b);
       G.ents.push(b);
@@ -64,7 +64,7 @@ export function startMatch(agentKey, observer=false){
 
   const enemyAgents = shuffle([...AGENT_LIST]).slice(0,5);
   enemyAgents.forEach((ag,i)=>{
-    const b = makeEnt({ name:AGENTS[ag].name, team:'enemy', agent:ag });
+    const b = makeEnt({ name:AGENTS[ag].displayName, team:'enemy', agent:ag });
     initAbilities(b); initBotAI(b, i);
     buildBody(b);
     G.ents.push(b);
@@ -205,7 +205,7 @@ function botBuy(e){
     if(e.armor < H_ARMOR_HP/2 && e.money >= H_ARMOR_COST) armor(true);
   }
   // 补技能弹药（保留 400 底金）
-  for(const k of ['c','q']){
+  for(const k of ['c','q','e']){
     const slot = e.ab[k], d = slot.def;
     while(d.cost>0 && slot.n < d.max && e.money - d.cost >= 400){
       e.money -= d.cost; slot.n++;

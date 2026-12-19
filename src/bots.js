@@ -205,6 +205,10 @@ function lookaheadTarget(bot, path, pathI){
   for(let i = pathI + 1; i < path.length && i <= pathI + maxSteps; i++){
     const wp = path[i];
     if(waypointDistance(bot.pos, wp) > maxD) break;
+    if(i>=2 && wp.y>from.y+.35){
+      const prev=path[i-1], before=path[i-2];
+      if((wp.x-prev.x)*(prev.x-before.x)+(wp.z-prev.z)*(prev.z-before.z)<=0)break;
+    }
     if(G.zones.some(z=>z.dps>0&&z.owner?.team!==bot.team&&G.now<z.until &&
         (z.type==='orbital'||sameFloor(bot.pos,z.pos)) && dist2d(wp,z.pos)<z.r+1.2))break;
     if(pathClear(from,wp,.45))best=i;
@@ -229,7 +233,8 @@ function followPath(bot, dt, sprint=true){
     const len2 = dx*dx + dz*dz;
     if(len2 < 1e-4){ a.pathI++; continue; }
     const t = ((bot.pos.x - cur.x)*dx + (bot.pos.z - cur.z)*dz) / len2;
-    if(t > 0.65 && pathClear(fromWp, nxt, .45)){ a.pathI++; }
+    // 贴墙转弯时探测半径可能擦到台阶。到达节点就沿相邻边走，避免原地反复瞄准脚下。
+    if(waypointDistance(bot.pos,cur)<.29 || t>.65 && pathClear(fromWp,nxt,.45)){ a.pathI++; }
     else break;
   }
   if(a.pathI >= a.path.length){ bot.vel.x *= .8; bot.vel.z *= .8; return true; }
@@ -643,8 +648,8 @@ export function botAbilities(bot){
       }
       break;
     case 'phoenix':
-      if(hurt && !inCombat && safeTime && cast('e',bot.pos))return;
-      if((assault||inCombat) && cast('q',point))return;
+      if(hurt && !inCombat && safeTime && cast('q',bot.pos))return;
+      if((assault||inCombat) && cast('e',point))return;
       break;
     case 'reyna':
       if(bot.resources.soulOrbs.some(o=>o.until>G.now) && cast(bot.hp<75?'q':'e',bot.pos))return;
@@ -878,7 +883,7 @@ export function updateBots(dt){
 function defensePost(bot){
   const order=bot.team==='ally' && G.match.directive;
   const i=bot.ai.role;
-  if(order?.site){
+  if(order?.site && (!order.scouts || order.scouts.includes(bot.id))){
     const holds=G.map.atkHolds[order.site];
     const pos=i<holds.length?holds[i].p:G.map.sites[order.site].plant;
     return {p:pos,look:G.map.chokes[order.site]};
@@ -980,7 +985,8 @@ function formationGoal(center,role,radius){
 function followOrder(bot,priority=false){
   const a=bot.ai,m=G.match,sp=m.spike;
   const cmd=bot.team==='ally' && m.directive;
-  if(!cmd || priority || bot.channel || (m.phase!=='planted' && cmd.key!==5 && cmd.key!==6)){
+  const pushing=cmd?.scouts?.includes(bot.id);
+  if(!cmd || priority || bot.channel || (m.phase!=='planted' && !pushing && cmd.key!==5 && cmd.key!==6)){
     if(a.state==='rally'){
       a.state='wait';a.holdLook=a.goal=null;a.path=[];a.pathPending=null;bot.walking=false;
     }
@@ -988,7 +994,12 @@ function followOrder(bot,priority=false){
   }
   if(a.state!=='rally'){
     a.holdLook=null;
-    if(cmd.key===5)a.goal=formationGoal(cmd.pos,a.role,2.6);
+    if(pushing){
+      const forward=tacticalPos(G.map.stages[cmd.site]);
+      a.goal=cmd.scouts[0]===bot.id?forward:formationGoal(forward,1,3.2);
+      a.holdLook=G.map.spawns.atk[0].pos;
+      a.hold=null;
+    }else if(cmd.key===5)a.goal=formationGoal(cmd.pos,a.role,2.6);
     else if(cmd.key===6)a.goal=a.orderPos?.clone()||bot.pos.clone();
     else {
       const post=cmd.key===7 && G.map.atkHolds[sp.site][a.role];
@@ -1023,7 +1034,8 @@ function thinkAttack(bot){
     a.routeSeed = 1 + a.role + (a.lane==='mid'?17:a.lane==='flank'?37:0);
     // 延迟出发时间
     const baseDelay = stg.pace==='rush'?.5: stg.pace==='slow'?2.5:1.2;
-    a.planStartAt = G.now + a.role * .15 + baseDelay * gauss();
+    const directed=bot.team==='ally' && m.directive;
+    a.planStartAt = G.now + a.role * .15 + (directed?0:baseDelay*gauss());
   }
 
   if(sp.state==='dropped'){
@@ -1247,7 +1259,7 @@ function thinkDefend(bot){
   }
 
   if(followOrder(bot))return;
-  if(bot.team==='ally' && m.directive?.site){
+  if(bot.team==='ally' && m.directive?.site && !m.directive.scouts){
     if(!a.hold){const post=defensePost(bot);a.hold=tacticalPos(post);a.holdLook=tacticalPos(post.look);}
     a.state='post';a.goal=a.hold;
     if(needRepath(bot,a.goal))setPath(bot,a.goal);

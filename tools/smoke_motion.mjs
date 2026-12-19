@@ -22,7 +22,7 @@ try{
     await step(2500);
   }
   const exit=()=>page.evaluate(async()=>{(await import('tactical-protocol')).G.hooks.resetMatch('agent');});
-  await play('Sova');
+  await play('猎枭');
   await key('e');await step(100);
   await page.mouse.click(640,380,{button:'right'});await step(45);
   await page.mouse.down();await step(310);
@@ -47,13 +47,13 @@ try{
   });
   assert.ok(watch);
   await shot('watch');await exit();
-  await play('Sage');
+  await play('贤者');
   await key('c');await step(240);await page.mouse.click(640,380,{button:'right'});await step(130);
   await shot('barrier');
   await page.mouse.click(640,380);await step(100);
   assert.ok(await page.evaluate(async()=>{const {G}=await import('tactical-protocol');return G.dynColliders.some(b=>b.hp>0);}));
   await exit();
-  await play('Neon');
+  await play('霓虹');
   await key('c');await step(280);await shot('lane');
   assert.deepEqual(errors,[]);
   console.log('Bow controls, camera, spectator commands, barrier preview and screens passed.');

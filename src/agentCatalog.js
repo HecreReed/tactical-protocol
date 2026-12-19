@@ -16,8 +16,16 @@ const slot = (id, key, name, type, hint, cost, max, start, cd=0, extra={}) => ({
   cost, max, start, cd, intent:abilityIntent(type,key), icon:`./assets/agents/${id}/${key}.${id==='vector'?'svg':'png'}`, ...extra,
 });
 
+const namesZH={
+  astra:'星礈',breach:'铁臂',brimstone:'炼狱',chamber:'尚勃勒',clove:'暮蝶',cypher:'零',
+  deadlock:'钢锁',fade:'黑梦',gekko:'盖可',harbor:'海神',iso:'壹决',jett:'捷风',
+  kayo:'K/O',killjoy:'奇乐',miks:'迷核',neon:'霓虹',omen:'幽影',phoenix:'不死鸟',
+  raze:'雷兹',reyna:'芮娜',sage:'贤者',skye:'斯凯',sova:'猎枭',tejo:'钛狐',
+  vector:'遐思',veto:'禁灭',viper:'蝰蛇',vyse:'维斯',waylay:'幻棱',yoru:'夜露',
+};
+
 const agent = (id, name, role, color, ultCost, desc, abilities) => ({
-  name, role, color, ultCost, desc, portrait:`./assets/agents/${id}/portrait.${id==='vector'?'svg':'webp'}`,
+  name, displayName:namesZH[id], role, color, ultCost, desc, portrait:`./assets/agents/${id}/portrait.${id==='vector'?'svg':'webp'}`,
   ab: {
     c: slot(id, 'c', ...abilities.c),
     q: slot(id, 'q', ...abilities.q),
@@ -96,8 +104,8 @@ export const AGENTS = {
     e:['Dark Cover','smokeSky','穿墙选择烟位',0,2,2,30,{free:true}], x:['From the Shadows','shadowUlt','点地图传送',0,1,0,0,{free:true}],
   }),
   phoenix: agent('phoenix','Phoenix','Duelist',0xff7a30,6,'站在自己的火里回血',{
-    c:['Blaze','firewall','铺设火墙',150,1,1], q:['Curveball','flash','左右弧闪',250,2,1],
-    e:['Hot Hands','hotHands','投出火球',0,1,1,0,{free:true}], x:['Run it Back','phoenixRunItBack','结束时返回起点',0,1,0,0,{free:true}],
+    c:['Blaze','firewall','铺设火墙',150,1,1], q:['Hot Hands','hotHands','投出火球',200,1,0],
+    e:['Curveball','flash','左右弧闪',250,2,1,0,{free:true}], x:['Run it Back','phoenixRunItBack','结束时返回起点',0,1,0,0,{free:true}],
   }),
   raze: agent('raze','Raze','Duelist',0xff9a3d,8,'用爆炸清场',{
     c:['Boom Bot','boomBot','释放追击机器人',300,1,1], q:['Blast Pack','razeBlastPack','再按引爆炸药',200,2,1],
@@ -144,8 +152,8 @@ export const AGENTS = {
     e:['Refract','waylayRefract','再按返回锚点',0,1,1,30,{free:true}], x:['Convergent Paths','waylayConvergent','加速并震荡前方',0,1,0,0,{free:true}],
   }),
   yoru: agent('yoru','Yoru','Duelist',0x4169e1,7,'用诱饵掩护转移',{
-    c:['FAKEOUT','yoruFakeout','放出诱饵',100,1,1], q:['BLINDSIDE','yoruBlindside','投掷弹跳闪光弹',250,2,1],
-    e:['GATECRASH','yoruGatecrash','再按传送回锚点',0,1,1,30,{free:true}], x:['DIMENSIONAL DRIFT','yoruDrift','加速免伤禁枪',0,1,0,0,{free:true}],
+    c:['FAKEOUT','yoruFakeout','左键放出假人，右键预留',100,1,1], q:['BLINDSIDE','yoruBlindside','投掷弹跳闪光弹',250,2,1],
+    e:['GATECRASH','yoruGatecrash','左键前送，右键留锚，再按传送',0,1,1,30,{free:true}], x:['DIMENSIONAL DRIFT','yoruDrift','加速免伤禁枪',0,1,0,0,{free:true}],
   }),
 };
 

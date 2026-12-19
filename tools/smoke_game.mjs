@@ -82,7 +82,7 @@ async function enterAgent(page,name){
 
 try {
   const desktop=await openRoster({width:1280,height:800},'desktop');
-  await enterAgent(desktop.page,'Jett');
+  await enterAgent(desktop.page,'捷风');
   await desktop.page.keyboard.press('e');
   let state=JSON.parse(await desktop.page.evaluate(()=>window.render_game_to_text()));
   assert.equal(state.player.abilities.e.charges,1,'Tailwind prime keeps its charge');
@@ -100,8 +100,9 @@ try {
   await desktop.page.close();
 
   const sova=await openRoster({width:1280,height:800},'sova');
-  await enterAgent(sova.page,'Sova');
+  await enterAgent(sova.page,'猎枭');
   await sova.page.keyboard.press('c');
+  await sova.page.mouse.click(640,400);
   await sova.page.evaluate(()=>window.advanceTime(100));
   state=JSON.parse(await sova.page.evaluate(()=>window.render_game_to_text()));
   assert.equal(state.controlMode?.type,'sova','Owl Drone transfers control');
@@ -112,7 +113,7 @@ try {
   await sova.page.close();
 
   const phoenix=await openRoster({width:1280,height:800},'phoenix');
-  state=await enterAgent(phoenix.page,'Phoenix');
+  state=await enterAgent(phoenix.page,'不死鸟');
   const anchor=state.player.position;
   await phoenix.page.evaluate(async()=>{const {G}=await import('tactical-protocol');G.player.ult=6;});
   await phoenix.page.keyboard.press('x');

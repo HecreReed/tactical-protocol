@@ -60,13 +60,32 @@ export function operator(profile,team){
   if(hood)b.add(c,0,1.49,.04,.59,.22,.46,taper);
   if(light)b.add(c,-.19,.88,.16,.14,.42,.042,cube,-.26,0,-.16);
   b.add(black,0,1.54,0,.21,.2,.2,tube);
-  b.add(hood?c:ink,0,1.673,0,.342,.389,.364,shell);
-  b.add(light?c:plate,0,1.771,.008,.36,.21,.382,shell);
-  b.add(ink,0,1.747,-.15,.326,.046,.187,bevel,-.12);
-  b.add(black,0,1.665,-.136,.312,.139,.116,bevel);
-  b.add(stripe,0,1.682,-.194,.256,.041,.019,bevel);
-  b.add(plate,0,1.582,-.14,.174,.13,.114,bevel,.27);
-  for(let i=0;i<3;i++)b.add(black,0,1.56+i*.023,-.202,.077,.009,.017);
+  if(profile.name==='Vector'){
+    // 琥珀眉心、双层 V 形护甲和悬浮背鳍与矢量头像对应。
+    const gold=0xffbe61,aqua=0x8bffeb;
+    b.add(ink,0,1.675,0,.347,.385,.365,bevel);
+    b.add(c,0,1.776,.008,.352,.19,.368,taper);
+    b.add(black,0,1.686,-.156,.325,.164,.114,bevel);
+    b.add(gold,0,1.791,-.179,.055,.055,.027,cube,0,0,.785);
+    for(const side of [-1,1]){
+      const x=side*.075;
+      b.add(aqua,x,1.699,-.215,.161,.024,.016,bevel,0,0,side*.28);
+      b.add(c,x,1.598,-.171,.18,.062,.072,bevel,.09,0,side*.67);
+      b.add(c,side*.119,1.305,-.242,.281,.091,.049,bevel,.1,0,side*.49);
+      b.add(gold,side*.053,1.226,-.27,.127,.032,.028,bevel,0,0,side*.61);
+      b.add(stripe,side*.126,1.299,.375,.307,.057,.02,bevel,0,0,side*.47);
+      b.add(c,side*.274,1.526,.201,.09,.309,.092,taper,-.34,0,-side*.54);
+      b.add(gold,side*.329,1.62,.167,.095,.03,.096,taper,-.34,0,-side*.54);
+    }
+  }else{
+    b.add(hood?c:ink,0,1.673,0,.342,.389,.364,shell);
+    b.add(light?c:plate,0,1.771,.008,.36,.21,.382,shell);
+    b.add(ink,0,1.747,-.15,.326,.046,.187,bevel,-.12);
+    b.add(black,0,1.665,-.136,.312,.139,.116,bevel);
+    b.add(stripe,0,1.682,-.194,.256,.041,.019,bevel);
+    b.add(plate,0,1.582,-.14,.174,.13,.114,bevel,.27);
+    for(let i=0;i<3;i++)b.add(black,0,1.56+i*.023,-.202,.077,.009,.017);
+  }
   const legs=[];
   for(const side of [-1,1]){
     b.add(black,side*.161,1.663,0,.071,.166,.146,bevel);
@@ -207,7 +226,22 @@ export function gadget(kind,color,held=false){
         }
       }
     });
-  }else if(['boombot','trailblazer','prowler','thrash','decoy'].includes(kind)){
+  }else if(kind==='yoruGatecrash'||kind==='yoruFakeout'){
+    b.add(ink,0,.024,0,.32,.04,.32,tube);
+    stripe(0,.045,0,.315,.315,.315,loop,Math.PI/2);
+    if(kind==='yoruGatecrash'){
+      b.add(plate,0,.152,0,.126,.18,.126,bevel);
+      stripe(0,.164,0,.27,.27,.27,loop);
+      stripe(0,.164,0,.22,.22,.22,loop,0,Math.PI/2);
+      stripe(0,.17,-.077,.048,.15,.028,bevel);
+    }else{
+      both(s=>{
+        b.add(plate,s*.056,.119,0,.09,.19,.075,bevel,0,0,-s*.26);
+        stripe(s*.061,.143,-.044,.092,.024,.015,bevel,0,0,s*.35);
+      });
+      stripe(0,.095,-.04,.034,.056,.037,bevel);
+    }
+  }else if(['boombot','trailblazer','prowler','thrash'].includes(kind)){
     b.add(plate,0,0,0,.36,.34,.65,bevel);
     b.add(ink,0,.08,-.245,.43,.31,.23,bevel);
     stripe(0,.094,-.368,.316,.059,.018);
@@ -220,11 +254,6 @@ export function gadget(kind,color,held=false){
         b.link(plate,V3(.12*s,.126,-.22),V3(.24*s,.31,-.05),.073);
       }
     });
-    if(kind==='decoy'){
-      b.add(ink,0,.56,0,.42,.7,.28,bevel);
-      stripe(0,.99,0,.24,.28,.24,bevel);
-      both(s=>b.add(plate,s*.124,-.37,0,.15,.78,.18));
-    }
   }else if(['wall','deadlockBarrier','toxicWall','firewall','harborHighTide','astraDivide','isoContingency'].includes(kind)){
     b.add(ink,0,-.027,0,.186,.064,.131,bevel);
     for(let i=-2;i<=2;i++){

@@ -443,7 +443,7 @@ export function buildMap(scene, mapId){
     defPostList:md.defPostList,atkHolds:md.atkHolds,
     smokePoints:md.smokePoints,chokes:md.chokes,stages:md.stages,
     spawns:{atk:md.spawns.atk.map(([x,z])=>({pos:V3(x,0,z),yaw:md.spawns.atkYaw})),def:md.spawns.def.map(([x,z])=>({pos:V3(x,0,z),yaw:md.spawns.defYaw}))},
-    barriers:md.barriers.map(b=>({min:V3(b.rect[0],0,b.rect[1]),max:V3(b.rect[2],4,b.rect[3]),side:b.side})),
+    barriers:md.barriers.map(b=>({min:V3(b.rect[0],0,b.rect[1]),max:V3(b.rect[2],md.tunnels?.length?7:4,b.rect[3]),side:b.side})),
     accent:md.accent,mmExtra
   };
 

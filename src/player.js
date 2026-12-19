@@ -1,3 +1,4 @@
+import {advanceGround} from './groundUtility.js';
 import { LAUNCH,isBolt,makeProjectile,stepFlight } from './flight.js';
 import { damping, FollowView, selectTarget } from './viewMotion.js';
 import {commandSource} from './radio.js';
@@ -7,7 +8,7 @@ import { G, sens } from './state.js';
 import { V3, clamp, dirFromYawPitch, gauss, deg, lerp } from './utils.js';
 import { SKINS, AGENTS, reloadSeconds } from './config.js';
 import { curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyeH, eyePos, traceRay, applyDamage, rayWalls } from './combat.js';
-import { useAbility, startCast, confirmCast, cancelCast, steerControlledUnit, castHint, aimPoint, smokePoint, AIM_RANGE } from './abilities.js';
+import { useAbility, startCast, confirmCast, cancelCast, steerControlledUnit, castHint, aimPoint, smokePoint, AIM_RANGE, SCOUT_EQUIP } from './abilities.js';
 import { groundAt } from "./map.js";
 import { tracer, spawnSmoke, removeMesh } from './effects.js';
 import { sfx } from './audio.js';
@@ -25,8 +26,12 @@ export const playerView = P;
 let vmGroup = null, vmGun = null;
 
 let cursor = null;
+// 半自动开枪后会清除 lmb，物理按键仍需等到 mouseup。
+let primaryHeld=false;
 export function releaseInput(keepLook=false){
   cursor = null;
+  primaryHeld=false;
+  if(G.smokeMode)G.smokeMode.primary=false;
   if(G.castMode){delete G.castMode.chargeFrom;G.castMode.primary=G.castMode.secondary=false;G.castMode.charge=0;}
   G.keys = {};
   G.hooks.radio?.(false);
@@ -78,6 +83,11 @@ export function initPlayerInput(){
   window.addEventListener('mousedown', e=>{
     if(blocked() || !(G.locked || G.freeLook)) return;
     if(!G.player?.alive){ P.spectateIdx++; return; }
+    if(e.button===0)primaryHeld=true;
+    if(G.smokeMode){
+      if(e.button===0)G.smokeMode.primary=true;
+      return;
+    }
     // 狙击枪右键 = 切换开/关镜（不需要按住）
     if(e.button===2 && !G.castMode && !G.smokeMode && !G.controlMode){
       const wd = curWeapon(G.player).def;
@@ -88,12 +98,13 @@ export function initPlayerInput(){
       if(e.button===0 && isBolt(cm.def.type))cm.chargeFrom??=G.now;
       else if(e.button===0)cm.primary=true;
       else cm.secondary=true;
+      return;
     }
     if(e.button===0) G.mouse.lmb = true;
     if(e.button===2) G.mouse.rmb = true;
   });
   window.addEventListener('mouseup', e=>{
-    if(e.button===0) G.mouse.lmb = false;
+    if(e.button===0) primaryHeld=G.mouse.lmb=false;
     if(e.button===2) G.mouse.rmb = false;
   });
   window.addEventListener('contextmenu', e=> e.preventDefault());
@@ -132,6 +143,7 @@ export function initPlayerInput(){
       if(p.agent!=='clove' || !['KeyE','KeyX'].includes(e.code))return;
       G.hooks.radio?.(false);
     }
+    if(e.code==='KeyC' && (primaryHeld || G.mouse.lmb || e.metaKey || e.isComposing))return;
     G.keys[e.code] = true;
     if(G.controlMode) return;
     if(e.code==='KeyF') G.pickupPressed = true;
@@ -160,6 +172,7 @@ export function initPlayerInput(){
       case 'KeyE': startCast(p,'e'); break;
       case 'KeyX': if(G.castMode) cancelCast(); if(useAbility(p,'x')) buildViewModel(); break;
     }
+    if(G.castMode || G.smokeMode || G.controlMode)G.mouse.lmb=G.mouse.rmb=false;
   });
   window.addEventListener('keyup', e=>{
     G.keys[e.code] = false;
@@ -221,7 +234,26 @@ function updateCastRing(p, cm){
     if(castRing)castRing.visible=false;
     updateCastArc(p,cm);return;
   }
-  if(cm.def.type==='heal'){hideCastRing();return;}
+  if(cm.def.type==='heal' || (SCOUT_EQUIP[cm.def.type] && cm.def.type!=='cypherSpycam')){
+    hideCastRing();return;
+  }
+  if(cm.def.type==='yoruGatecrash' || cm.def.type==='yoruFakeout'){
+    const foot=groundAt(p.pos.x,p.pos.z,p.pos.y);
+    const dir=dirFromYawPitch(p.yaw,0);
+    const arc=ensureCastArc(),points=arc.geometry.attributes.position;
+    let n=0;
+    for(;n<41;){
+      points.setXYZ(n++,foot.x,foot.y+.09,foot.z);
+      if(n===41 || !advanceGround(foot,dir,1))break;
+    }
+    arc.geometry.setDrawRange(0,n);
+    points.needsUpdate=arc.visible=true;
+    arc.material.color.setHex(0x79bcff);
+    const marker=ensureCastRing();
+    marker.rotation.set(-Math.PI/2,0,0);marker.scale.setScalar(.53);
+    marker.position.copy(foot).y+=.1;marker.visible=true;
+    return;
+  }
   hideCastArc();
   const ring = ensureCastRing();
   const t = cm.def.type;
@@ -305,7 +337,7 @@ export function buildViewModel(){
   const mode=G.castMode?.ent===p?'cast':p.rocketUlt>0?'launcher':w.def.cat==='melee'||p.knifeUlt>0?'blade':'gun';
   const t=G.castMode?.def.type;
   const hue=t==='shock'?0xffae45:t==='recon'?0x4df9ff:AGENTS[p.agent].color;
-  viewEquipment(g,w,dark,accent,mode,hue,LAUNCH[t]?.[0]||t);
+  viewEquipment(g,w,dark,accent,mode,hue,LAUNCH[t]?.[0]||SCOUT_EQUIP[t]||t);
   vmGun = g;
   vmGroup.add(g);
 }
@@ -389,17 +421,16 @@ export function updatePlayer(dt){
       cancelCast();hideCastRing();
     }else{
       const type=cm.def.type,bolt=isBolt(type),active=G.locked||G.freeLook;
-      const left=active && (cm.primary||G.mouse.lmb),right=active && (cm.secondary||G.mouse.rmb);
+      const left=active && cm.primary,right=active && cm.secondary;
       cm.primary=cm.secondary=false;
-      if(bolt && left)cm.chargeFrom??=G.now;
       if(cm.chargeFrom!=null)cm.charge=clamp((G.now-cm.chargeFrom)/.85,0,1);
       if(right && (bolt||type==='wall'||type==='deadlockBarrier')){
         if(bolt)cm.bounces=(cm.bounces+1)%3;
         else cm.rotation=(cm.rotation+Math.PI/4)%Math.PI;
         G.mouse.rmb=false;G.hooks.hudMsg?.(castHint(cm));
-      }else if(active && (bolt?cm.chargeFrom!=null && !G.mouse.lmb:left||right)){
+      }else if(active && (bolt?cm.chargeFrom!=null && !primaryHeld:left||right)){
         G.mouse.lmb=G.mouse.rmb=false;
-        if(right && cm.kind!=='throw' && !['heal','miksPulse'].includes(type))cancelCast();
+        if(right && cm.kind!=='throw' && !['heal','miksPulse','yoruFakeout','yoruGatecrash'].includes(type))cancelCast();
         else{confirmCast(right);P.equipUntil=G.now+.24;}
         hideCastRing();
       }
@@ -511,8 +542,8 @@ export function updatePlayer(dt){
         G.scene.add(sm.ring);
       }
       sm.ring.position.copy(pt).y += .06;
-      if(G.mouse.lmb){
-        G.mouse.lmb = false;
+      if(sm.primary){
+        sm.primary=false;
         spawnSmoke(pt, 4.5, 15);   // Omen烟 15s（原版）
         const ent = sm.agent;
         if(sm.key==='e' && !ent.abCd.e) ent.abCd.e=G.now+sm.cd;

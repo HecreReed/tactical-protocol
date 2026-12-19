@@ -1,3 +1,4 @@
+import {damageUtility} from '../src/abilityRuntime.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Scene,PerspectiveCamera} from 'three';
@@ -155,4 +156,69 @@ test('directional capture ignores enemies behind the caster and targets behind c
   unit('jett','enemy',0,1);wall();unit('sage','enemy',0,-5);
   assert.equal(useAbility(p,'x'),false);assert.equal(p.ult,9);
   G.colliders=[];assert.ok(useAbility(p,'x'));
+});
+
+test('forward anchor stops against cover and reactivation moves only the owner',()=>{
+  const p=unit('yoru');p.isPlayer=true;
+  wall();
+  assert.ok(startCast(p,'e'));
+  assert.equal(p.ab.e.n,1);
+  assert.equal(G.utilities.items.length,0);
+  assert.ok(confirmCast());
+  assert.equal(p.ab.e.n,0);
+  const gate=p.abilityState.yoruAnchor;
+  step(1);
+  assert.ok(gate.foot.z<-2.4 && gate.foot.z>=-2.62);
+  assert.equal(p.pos.z,0);
+  startCast(p,'e');
+  assert.equal(p.pos.z,gate.foot.z);
+  assert.equal(p.ab.e.n,0);
+  assert.equal(p.abilityState.yoruAnchor,undefined);
+  assert.equal(gate.active,false);
+});
+test('parked anchor rejects a blocked destination and breaks under enemy fire',()=>{
+  const p=unit('yoru');p.isPlayer=true;
+  startCast(p,'e');confirmCast(true);
+  const gate=p.abilityState.yoruAnchor;
+  p.pos.z=5;step(.6);
+  assert.equal(gate.foot.z,0);
+  G.dynColliders.push({min:V3(-1,0,-1),max:V3(1,3,1)});
+  startCast(p,'e');
+  assert.equal(p.pos.z,5);
+  assert.ok(gate.active);
+  G.dynColliders.length=0;
+  damageUtility(G.utilities,gate.id,100,'enemy');
+  assert.equal(p.abilityState.yoruAnchor,undefined);
+  assert.equal(startCast(p,'e'),false);
+});
+test('parked mirror starts in its stored direction and flashes opponents when shot',()=>{
+  const p=unit('yoru'),foe=unit('sage','enemy',0,-6);
+  p.isPlayer=true;
+  startCast(p,'c');confirmCast(true);
+  const marker=p.abilityState.mirror;
+  p.pos.x=4;p.yaw=Math.PI/2;step(.3);
+  assert.equal(marker.foot.z,0);
+  startCast(p,'c');step(.3);
+  const decoy=G.utilities.items.find(u=>u.type==='decoy');
+  assert.equal(marker.active,false);
+  assert.ok(decoy.foot.z<-2 && decoy.foot.x===0);
+  assert.equal(p.ab.c.n,0);
+  foe.yaw=Math.PI;
+  fireShot(foe,V3(0,0,1),{name:'test',cat:'pistol',dmg:{0:{h:30,b:30,l:30}}},0);
+  assert.equal(decoy.active,false);
+  assert.ok(foe.flashUntil>G.now);
+  assert.equal(p.flashUntil,0);
+});
+test('scouts, cameras and remote anchors can be unequipped without consuming a charge',()=>{
+  for(const [agent,key] of [['yoru','c'],['yoru','e'],['cypher','e'],['sova','c'],['chamber','e'],['fade','e'],['gekko','e'],['skye','q'],['tejo','c']]){
+    const p=unit(agent);p.isPlayer=true;
+    p.ab[key].n=1;
+    startCast(p,key);
+    assert.equal(G.castMode?.ent,p,agent);
+    startCast(p,key);
+    assert.equal(G.castMode,null,agent);
+    assert.equal(p.ab[key].n,1,agent);
+    assert.equal(G.controlMode,null,agent);
+    assert.equal(G.projectiles.length,0,agent);
+  }
 });

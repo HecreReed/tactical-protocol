@@ -10,7 +10,7 @@ try{
   page.on('dialog',d=>d.accept());
   const state=()=>page.evaluate(()=>JSON.parse(window.render_game_to_text()));
   const choose=async name=>{
-    await page.locator('.agentCard').filter({has:page.getByRole('heading',{name,exact:true})}).click();
+    await page.locator('[data-agent="'+name.toLowerCase()+'"]').click();
     await page.waitForSelector('#buyMenu');
     assert.equal((await state()).player.agent,name.toLowerCase());
   };
@@ -23,6 +23,7 @@ try{
   await page.click('#toAgents');
   await choose('Chamber');
   assert.equal((await state()).target,5);
+  const startingSide=(await state()).allySide;
   await ready();
   const result=await page.evaluate(async()=>{
     const {G,playerView:P,makeWeapon}=await import('tactical-protocol');
@@ -42,7 +43,7 @@ try{
     key('KeyT');step(550);
     const rally=G.ents.some(e=>e.team==='ally'&&e.ai?.state==='rally');
     key('Digit5');
-    const site=G.match.plan.site;
+    const site=G.match.allySide==='atk'?G.match.plan.site:G.match.directive.site;
     const equip=id=>{
       p.weapons.primary=makeWeapon(id);p.slot='primary';
       return p.weapons.primary;
@@ -76,7 +77,7 @@ try{
   assert.equal(result.burst,3);
   assert.equal(result.fan,3);
   assert.deepEqual(result.hunter,['hunter',7,7,'classic','bulldog']);
-  assert.deepEqual(result.half,[5,'def',15]);
+  assert.deepEqual(result.half,[5,startingSide==='atk'?'def':'atk',15]);
 
   const arsenal=await page.evaluate(async()=>{
     const {G,startRound}=await import('tactical-protocol');

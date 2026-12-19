@@ -355,7 +355,9 @@ export function fireShot(shooter, baseDir, def, spreadRad, opts={}){
       const radius=utility.hitRadius??utility.radius;
       const center=V3().copy(utility.pos);
       if(utility.blocksBullets || utility.source)center.y+=radius*.5;
-      const d=raySphere(origin,dir,center,radius,hit.dist);
+      const d=utility.type==='decoy'
+        ?Math.min(...hitSpheres({pos:utility.foot}).map(s=>raySphere(origin,dir,s.c,s.r,hit.dist)))
+        :raySphere(origin,dir,center,radius,hit.dist);
       if(d<hit.dist&&(!uHit||d<uHit.d))uHit={utility,d};
     }
     if(uHit){

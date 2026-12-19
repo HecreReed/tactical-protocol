@@ -23,7 +23,7 @@ export function orders(m=G.match){
   return ['自由行动',...sites,G.player?.alive?'向我集结':'向观战队友集结','原地架枪',
     planted?'交叉架枪':atk?'分路夹击':'分散布防',
     planted?'静步接近':atk?'静步摸点':'静步转防',
-    planted?'快速支援':atk?'快速进点':'快速支援'];
+    planted?'快速支援':atk?'快速进点':m.directive?.site?'前压 '+m.directive.site:'就近前压'];
 }
 
 export function issueOrder(key){
@@ -33,11 +33,23 @@ export function issueOrder(key){
   if(!label)return false;
   const planted=m.phase==='planted',atk=m.allySide==='atk';
   const site=key>=1 && key<=4?'ABCD'[key-1]:null;
-  const focus=planted?m.spike.site:site || m.directive?.site || (atk?m.plan.site:null);
-  const duration=key===5?9:12;
-  const temp=key===5 || key===6;
+  let focus=planted?m.spike.site:site || m.directive?.site || (atk?m.plan.site:null);
+  const push=key===9 && !atk && !planted;
+  const duration=push?20:key===5?9:12;
+  const temp=key===5 || key===6 || push;
   const squad=G.ents.filter(availableMate);
-  m.directive=key?{key,label,site:key===7&&!atk&&!planted?null:focus,pos:source.pos.clone(),
+  let scouts=null;
+  if(push){
+    // 未选点时以指挥者或观战队友为准，不读取进攻方计划。
+    const distance=(pos,[x,z])=>Math.hypot(pos.x-x,pos.z-z);
+    focus??=Object.keys(G.map.sites).sort((a,b)=>
+      distance(source.pos,G.map.chokes[a])-distance(source.pos,G.map.chokes[b]))[0];
+    const entry=G.map.chokes[focus];
+    const ready=squad.filter(e=>!e.channel).sort((a,b)=>distance(a.pos,entry)-distance(b.pos,entry));
+    if(!ready.length)return false;
+    scouts=ready.slice(0,ready.length>=3?2:1).map(e=>e.id);
+  }
+  m.directive=key?{key,scouts,label:push?'前压 '+focus:label,site:key===7&&!atk&&!planted?null:focus,pos:source.pos.clone(),
     duration:temp?duration:null,expires:temp&&m.phase!=='buy'?G.now+duration:Infinity}:null;
   if(atk&&!planted){
     if(site)m.plan={site,t:G.now};
@@ -58,6 +70,6 @@ export function issueOrder(key){
       retakeHold:null,orderPos:e.pos.clone(),flank:e===flank,nextThink:0,repathT:0});
     a.flags.faking=a.flags.lurk=false;
   }
-  G.hooks.hudMsg?.(key===5&&!G.player.alive?'向 '+source.name+' 集结':label);
+  G.hooks.hudMsg?.(key===5&&!G.player.alive?'向 '+source.name+' 集结':m.directive?.label||label);
   return true;
 }

@@ -85,6 +85,7 @@ try {
     const {G,makeWeapon,applyDamage,spawnDrop}=await import('tactical-protocol');
     const p=G.player,m=G.match,sp=m.spike;
     const [a,b]=G.ents.filter(e=>e.team==='enemy');
+    m.allySide='atk';
     const [x,z]=G.map.sites.A.plant;
     p.pos.set(x,0,z);
     p.grounded=true;
@@ -150,7 +151,7 @@ try {
   page.once('dialog',d=>d.accept());
   await page.keyboard.press('p');
   await page.click('#changeAgent');
-  await page.locator('.agentCard').filter({hasText:'Vector'}).click();
+  await page.locator('.agentCard').filter({hasText:'遐思'}).click();
   await page.waitForSelector('#buyMenu');
   await page.keyboard.press('Enter');
   await step(2500);
