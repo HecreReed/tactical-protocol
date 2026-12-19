@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { G } from '../src/state.js?v=30';
+import { G } from '../src/state.js?v=31';
 import { V3 } from '../src/utils.js';
 import { MAPS, buildColliders, buildNav, findPath, navDistance, snapToNav } from '../src/map.js';
 
@@ -56,7 +56,13 @@ for(const id of NEW_IDS){
   test(`${id} connects every spawn to every tactical objective`,()=>{
     const md=MAPS.find(map=>map.id===id);
     if(!md)return assert.fail(`${id} missing`);
-    install(md);
+    const nav=install(md);
+    for(const raw of tacticalPoints(md)){
+      const target=point3(raw);
+      if(target.y<=0) continue;
+      assert.ok(nav.wps.some(w=>Math.abs(w.y-1.1-target.y)<.35 &&
+        Math.hypot(w.x-target.x,w.z-target.z)<1.4), `${id} missing elevated approach at ${target.toArray()}`);
+    }
     const failures=[];
     for(const spawn of [...md.spawns.atk,...md.spawns.def]){
       const from=point3(spawn);

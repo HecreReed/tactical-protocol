@@ -1,14 +1,14 @@
 import * as THREE from 'three';
-import { G } from './state.js?v=30';
-import { V3, rayAABB, raySphere, segHitsSphere, clamp, gauss, rand } from './utils.js?v=30';
-import { WIDE } from './config.js?v=30';
-import { WORLD } from './mapData.js?v=30';
-import { colQuery } from './map.js?v=30';
+import { G } from './state.js?v=31';
+import { V3, rayAABB, raySphere, segHitsSphere, clamp, gauss, rand } from './utils.js?v=31';
+import { WIDE } from './config.js?v=31';
+import { WORLD } from './mapData.js?v=31';
+import { colQuery } from './map.js?v=31';
 const LIM = WORLD/2 - .5;
-import { tracer, impactFX, bloodFX, muzzleFX, addMesh, spawnDrop } from './effects.js?v=30';
-import { sfx } from './audio.js?v=30';
+import { tracer, impactFX, bloodFX, muzzleFX, addMesh, spawnDrop } from './effects.js?v=31';
+import { sfx } from './audio.js?v=31';
 import { damageUtility } from './abilityRuntime.js';
-import { consumeIsoShield, handleAgentKill, recordAgentDeath, resolveAgentFatality } from './agentMechanics.js';
+import { consumeIsoShield, handleAgentKill, recordAgentDeath, resolveAgentFatality } from './agentMechanics.js?v=31';
 
 let nextId = 1;
 
@@ -184,7 +184,7 @@ export function losBlocked(a, b){
 
 // ---------- damage ----------
 export function applyDamage(target, dmg, killer, weaponName, part){
-  if(!target.alive) return;
+  if(!target.alive || G.match?.phase==='end' || G.match?.phase==='over') return;
   if(killer && killer !== target && killer.team === target.team) return;   // 友伤关闭
   if(dmg>0&&consumeIsoShield(target)){if(target.isPlayer)G.hooks.hudMsg?.('Double Tap shield blocked the hit');return;}
   if(G.now<(target.abilityState?.vulnerableUntil||0))dmg*=2;
@@ -214,6 +214,7 @@ export function applyDamage(target, dmg, killer, weaponName, part){
 }
 
 export function killEnt(target, killer, weaponName, part){
+  if(target.channel) G.hooks.stopChannel?.(target);
   if(resolveAgentFatality(target, G.now).prevented) return;
   const R = G.report;
   if(R && killer && killer !== target){
@@ -257,7 +258,7 @@ export function killEnt(target, killer, weaponName, part){
   // corpse
   if(target.mesh){
     target.mesh.rotation.x = -Math.PI/2;
-    target.mesh.position.y = .25;
+    target.mesh.position.y = target.pos.y + .25;
     if(target.tag) target.tag.visible = false;
   }
   G.corpses.push({ ent: target, pos: target.pos.clone(), diedAt:G.now });
@@ -372,7 +373,7 @@ export function meleeAttack(ent, heavy){
 }
 
 // ---------- bot body ----------
-import { AGENTS } from './config.js?v=30';
+import { AGENTS } from './config.js?v=31';
 const teamColors = { ally:{head:0x3fb3ad, trim:0x2f8f8a}, enemy:{head:0xd04555, trim:0xb03040} };
 export function buildBody(ent){
   const g = new THREE.Group();

@@ -1,15 +1,15 @@
 import * as THREE from 'three';
-import { G } from './state.js?v=30';
-import { V3, dirFromYawPitch, dist2d, yawTo, deg, rand, angDiff, clamp, gauss } from './utils.js?v=30';
-import { AGENTS } from './config.js?v=30';
-import { spawnSmoke, spawnZone, spawnWall, targetRing, teleportFX, flashFX, spawnTurret, spawnTrap, spawnDevice, suppressFX, explosionFX, tracer, removeMesh, attachProjectileVisual, updateProjectileVisual, removeProjectileVisual } from './effects.js?v=30';
-import { eyePos, rayWalls, traceRay, makeWeapon, applyDamage, hitSpheres, losBlocked } from './combat.js?v=30';
-import { inAnyOpen, colQuery } from './map.js?v=30';
-import { sfx } from './audio.js?v=30';
-import { raySphere } from './utils.js?v=30';
+import { G } from './state.js?v=31';
+import { V3, dirFromYawPitch, dist2d, yawTo, deg, rand, angDiff, clamp, gauss } from './utils.js?v=31';
+import { AGENTS } from './config.js?v=31';
+import { spawnSmoke, spawnZone, spawnWall, targetRing, teleportFX, flashFX, spawnTurret, spawnTrap, spawnDevice, suppressFX, explosionFX, tracer, removeMesh, attachProjectileVisual, updateProjectileVisual, removeProjectileVisual } from './effects.js?v=31';
+import { eyePos, rayWalls, traceRay, makeWeapon, applyDamage, killEnt, hitSpheres, losBlocked } from './combat.js?v=31';
+import { inAnyOpen, colQuery } from './map.js?v=31';
+import { sfx } from './audio.js?v=31';
+import { raySphere } from './utils.js?v=31';
 import { commitAbility, runAbilityEvents, scheduleAbilityEvent } from './abilityCore.js';
 import { beginControl, endControl, interceptProjectile, registerUtility, tickUtilities } from './abilityRuntime.js';
-import { activateCloveRevive, activateReturnAnchor, applySkyeRegrowth, canClovePostDeathCast, canNeuralTheft, consumeAstraStar, consumeJettDash, consumeReynaSoul, harmonizePair, initAgentState, isDebuffImmune, placeAstraStar, placeRendezvous, placeReturnAnchor, primeJettDash, returnToLightAnchor, selectTejoTarget, setViperEmitter, startNeonSprint, tickAgentState, useNeonSlide, useRendezvous } from './agentMechanics.js';
+import { activateCloveRevive, activateReturnAnchor, applySkyeRegrowth, canClovePostDeathCast, canNeuralTheft, consumeAstraStar, consumeJettDash, consumeReynaSoul, harmonizePair, initAgentState, isDebuffImmune, placeAstraStar, placeRendezvous, placeReturnAnchor, primeJettDash, returnToLightAnchor, selectTejoTarget, setViperEmitter, startNeonSprint, tickAgentState, useNeonSlide, useRendezvous } from './agentMechanics.js?v=31';
 
 export function initAbilities(ent){
   const a = AGENTS[ent.agent];
@@ -81,7 +81,7 @@ export function popFlash(point, owner){
     dur *= Math.max(.4, 1 - d/40);
     if(dur > .2){
       e.flashUntil = Math.max(e.flashUntil||0, G.now + dur);
-      if(e.isPlayer){ G.hooks.flash?.(dur); sfx.blinded(); }
+      if(e.isPlayer) sfx.blinded();
       if(!e.isPlayer && e.ai) e.ai.target = null;
     }
   }
@@ -97,7 +97,7 @@ export function coneFlash(ent, dur=1.8){
     to.normalize();
     if(look.dot(to) < .8) continue; // ~37° cone, 穿墙
     e.flashUntil = Math.max(e.flashUntil||0, G.now + dur*Math.max(.5,1-d/30));
-    if(e.isPlayer){ G.hooks.flash?.(dur); sfx.blinded(); }
+    if(e.isPlayer) sfx.blinded();
     if(!e.isPlayer && e.ai) e.ai.target = null;
   }
   sfx.flashPop(0);
@@ -176,7 +176,6 @@ export function coneDaze(ent, range, dot, dur){
     if(d > 3 && look.dot(to) < dot) continue;  // 锥形，穿墙
     e.dazeUntil = Math.max(e.dazeUntil||0, G.now + dur);
     e.slowUntil = Math.max(e.slowUntil||0, G.now + dur*.6);
-    if(e.isPlayer) G.hooks.dazed?.(dur);
     if(!e.isPlayer && e.ai){ e.ai.burstLeft = 0; }
   }
   sfx.stun(0);
@@ -228,7 +227,15 @@ export function popSuppress(point, r, dur, owner){
 // ---------- 部署物运行（哨戒炮 / 绊网） ----------
 export function updateDeployables(dt){
   const ph = G.match?.phase;
-  for(const ent of G.ents){tickAgentState(ent,G.now,dt);if(ent.abilityState.forceDeath){delete ent.abilityState.forceDeath;applyDamage(ent,999,null,'Not Dead Yet','b');}}
+  for(const ent of G.ents){
+    tickAgentState(ent,G.now,dt);
+    if(!ent.alive || (ph!=='live' && ph!=='planted')) continue;
+    if(ent.channel==='downed' && ent.hp<=0) killEnt(ent,null,'NULL/cmd','b');
+    if(ent.abilityState.forceDeath){
+      delete ent.abilityState.forceDeath;
+      applyDamage(ent,999,null,'Not Dead Yet','b');
+    }
+  }
   // 哨戒炮塔
   for(let i=G.turrets.length-1;i>=0;i--){
     const t = G.turrets[i];
@@ -311,7 +318,6 @@ export function updateDeployables(dt){
           e.dazeUntil = Math.max(e.dazeUntil||0, G.now + 2.2);
           e.slowUntil = Math.max(e.slowUntil||0, G.now + 2.6);
           e.revealedUntil = Math.max(e.revealedUntil||0, G.now + 4);
-          if(e.isPlayer) G.hooks.dazed?.(1.4);
           sfx.revealed();
         }
         for(const b of G.ents){
@@ -328,7 +334,7 @@ export function updateDeployables(dt){
 // ============ 主动使用（玩家/AI 自身向技能） ============
 function gateAbility(ent, key){
   const deadClove = !ent.alive && ent.agent==='clove';
-  if((!ent.alive && !deadClove) || (ent.channel && ent.channel!=='downed')) return null;
+  if((!ent.alive && !deadClove) || ent.channel) return null;
   const ph = G.match?.phase;
   if(ph !== 'live' && ph !== 'planted') return null;
   if(G.now < (ent.suppressedUntil||0)){
@@ -830,7 +836,7 @@ export function performAbility(ent, key, slot, def, opts={}){
           f.revealedUntil = Math.max(f.revealedUntil||0, G.now+4);
           f.dazeUntil = Math.max(f.dazeUntil||0, G.now+2.2);
           f.slowUntil = Math.max(f.slowUntil||0, G.now+2.2);
-          if(f.isPlayer){ G.hooks.dazed?.(1.5); sfx.revealed(); }
+          if(f.isPlayer) sfx.revealed();
           for(const b of G.ents){
             if(b.team !== ent.team || b.isPlayer || !b.alive || !b.ai) continue;
             if(!b.ai.target && dist2d(b.pos, f.pos) < 45){ b.ai.lastSeenPos.copy(f.pos); b.ai.lastSeenAt = G.now; }
@@ -1298,7 +1304,7 @@ export function botCast(bot, key, point, target){
           if(!t.alive || !bot.alive) return;
           const o = eyePos(bot);
           const dir = V3().subVectors(eyePos(t), o).normalize();
-          import('./effects.js?v=30').then(fx=> fx.tracer(o, eyePos(t), 0x80c0ff));
+          import('./effects.js?v=31').then(fx=> fx.tracer(o, eyePos(t), 0x80c0ff));
           sfx.shot('ult', G.player? o.distanceTo(G.player.pos):0);
           if(Math.random() < .7) applyDamage(t, 90, bot, '猎杀之矢', 'b');
         }, 'hunter-fury');
@@ -1321,6 +1327,7 @@ export function botCast(bot, key, point, target){
 }
 
 export function buyAbility(ent, key){
+  if(G.match?.phase!=='buy') return false;
   const slot = ent.ab[key];
   const def = slot.def;
   if(slot.n >= def.max || def.cost===0) return false;
@@ -1520,7 +1527,7 @@ export function updateProjectiles(dt){
 
 export function tickHealAndZones(dt){
   for(const e of G.ents){
-    if(!e.alive) continue;
+    if(!e.alive || e.channel==='downed') continue;
     if(e.healQueue > 0){
       const amt = Math.min(e.healQueue, 15*dt);
       e.healQueue -= amt;

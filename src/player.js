@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { G, sens } from './state.js?v=30';
-import { V3, clamp, dirFromYawPitch, gauss, deg, lerp } from './utils.js?v=30';
-import { SKINS, AGENTS } from './config.js?v=30';
-import { curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyeH, eyePos, traceRay, applyDamage, rayWalls } from './combat.js?v=30';
-import { useAbility, startCast, confirmCast, cancelCast, steerControlledUnit, THROW_PARAMS } from './abilities.js?v=30';
-import { tracer, spawnSmoke } from './effects.js?v=30';
-import { sfx } from './audio.js?v=30';
-import { useNeonSlide } from './agentMechanics.js';
+import { G, sens } from './state.js?v=31';
+import { V3, clamp, dirFromYawPitch, gauss, deg, lerp } from './utils.js?v=31';
+import { SKINS, AGENTS } from './config.js?v=31';
+import { curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyeH, eyePos, traceRay, applyDamage, rayWalls } from './combat.js?v=31';
+import { useAbility, startCast, confirmCast, cancelCast, steerControlledUnit, THROW_PARAMS } from './abilities.js?v=31';
+import { tracer, spawnSmoke } from './effects.js?v=31';
+import { sfx } from './audio.js?v=31';
+import { useNeonSlide } from './agentMechanics.js?v=31';
 
 const P = {
   recoilPitch: 0, recoilYaw: 0, bloom: 0,
@@ -20,7 +20,21 @@ export const playerView = P;
 
 let vmGroup = null, vmGun = null;
 
+export function releaseInput(){
+  G.keys = {};
+  G.freeLook = false;
+  G.pickupPressed = false;
+  G.mouse.lmb = G.mouse.rmb = false;
+  G.hooks.showBoard?.(false);
+  if(G.player){
+    G.player.scopeToggle = false;
+    if(G.player.channel) G.hooks.stopChannel?.(G.player);
+  }
+}
+
 export function initPlayerInput(){
+  G.hooks.releaseInput = releaseInput;
+  const blocked = ()=> !G.match || G.match.phase==='over' || G.paused || G.buyOpen || G.menuOpen;
   // Pointer Lock 已知浏览器 bug：偶发超大 movementX/Y 尖峰导致视角猛跳。
   // 过滤：突然出现且远大于上一帧的超大位移视为坏数据，用上一帧值代替。
   let lastMX = 0, lastMY = 0;
@@ -29,7 +43,7 @@ export function initPlayerInput(){
     return clamp(v, -400, 400);
   };
   window.addEventListener('mousemove', e=>{
-    if(!G.locked || !G.player?.alive) return;
+    if(blocked() || !(G.locked || G.freeLook) || !G.player?.alive) return;
     const mx = despike(e.movementX, lastMX);
     const my = despike(e.movementY, lastMY);
     lastMX = mx; lastMY = my;
@@ -38,12 +52,13 @@ export function initPlayerInput(){
     G.player.pitch = clamp(G.player.pitch - my * s, -1.55, 1.55);
   });
   window.addEventListener('mousedown', e=>{
+    if(blocked() || !(G.locked || G.freeLook)) return;
+    if(!G.player?.alive){ P.spectateIdx++; return; }
     // 狙击枪右键 = 切换开/关镜（不需要按住）
-    if(e.button===2 && G.locked && G.player?.alive && !G.castMode && !G.smokeMode){
+    if(e.button===2 && !G.castMode && !G.smokeMode && !G.controlMode){
       const wd = curWeapon(G.player).def;
       if(wd.ads?.scope) G.player.scopeToggle = !G.player.scopeToggle;
     }
-    if(!G.locked) return;
     if(e.button===0) G.mouse.lmb = true;
     if(e.button===2) G.mouse.rmb = true;
   });
@@ -53,13 +68,24 @@ export function initPlayerInput(){
   });
   window.addEventListener('contextmenu', e=> e.preventDefault());
   window.addEventListener('keydown', e=>{
-    G.keys[e.code] = true;
-    if(e.code==='Tab'){ e.preventDefault(); G.hooks.showBoard?.(true); }
-    if(!G.player) return;
+    if(e.defaultPrevented || blocked()) return;
+    if(e.code==='Tab'){
+      e.preventDefault();
+      if(!e.repeat) G.hooks.showBoard?.(true);
+      return;
+    }
+    if(G.freeLook && e.code.startsWith('Arrow')) e.preventDefault();
+    if(e.repeat) return;
+    if(G.observer){
+      if(e.code==='Space'){ e.preventDefault(); P.spectateIdx++; }
+      if(e.code==='KeyV') toggleObserverView();
+      return;
+    }
     const p = G.player;
-    if(!p.alive && p.agent!=='clove') return;
-    // Brimstone战术地图打开时：E/Esc/其他技能键关闭地图
-    if(G.hooks.smokeMapKey?.(e.code)) return;
+    if(!p || (!p.alive && p.agent!=='clove') || p.channel==='downed') return;
+    G.keys[e.code] = true;
+    if(G.controlMode) return;
+    if(e.code==='KeyF') G.pickupPressed = true;
     // 下烟模式中：用左键确认，其他按键取消
     if(G.smokeMode && G.smokeMode.agent === p && !G.mouse.lmb){
       if(e.code==='KeyC'||e.code==='KeyQ'||e.code==='KeyE'||e.code==='KeyX'||
@@ -213,12 +239,20 @@ function finishReload(w){
 
 // ---------------- view model ----------------
 export function buildViewModel(){
+  const p = G.player; if(!p) return;
   if(!vmGroup){
     vmGroup = new THREE.Group();
     G.camera.add(vmGroup);
   }
-  if(vmGun){ vmGroup.remove(vmGun); vmGun = null; }
-  const p = G.player; if(!p) return;
+  if(vmGun){
+    const materials = new Set();
+    vmGun.traverse(part=>{
+      part.geometry?.dispose();
+      if(part.material) materials.add(part.material);
+    });
+    for(const material of materials) material.dispose();
+    vmGroup.remove(vmGun);
+  }
   const w = curWeapon(p);
   const g = new THREE.Group();
   const sk = curSkin();
@@ -344,7 +378,13 @@ export function buildViewModel(){
 export function updatePlayer(dt){
   const p = G.player;
   if(!p) return;
-  if(!p.alive){ spectate(dt); return; }
+  if(!p.alive){ hideCastRing(); spectate(dt); return; }
+  if(G.freeLook){
+    const speed = dt * 2.3 * G.settings.sensMul;
+    const axis = (a,b)=>(G.keys[a]?1:0)-(G.keys[b]?1:0);
+    p.yaw += speed * axis('ArrowLeft','ArrowRight');
+    p.pitch = clamp(p.pitch + speed * axis('ArrowUp','ArrowDown'), -1.55, 1.55);
+  }
   if(steerControlledUnit(p,dt)) return;
   G.spectatingEnt = null;
 
@@ -408,11 +448,11 @@ export function updatePlayer(dt){
       cancelCast(); hideCastRing();
     } else {
       updateCastRing(p, cm);
-      if(G.locked && G.mouse.lmb){
+      if((G.locked || G.freeLook) && G.mouse.lmb){
         G.mouse.lmb = false;
         hideCastRing();
         confirmCast(false);
-      } else if(G.locked && G.mouse.rmb){
+      } else if((G.locked || G.freeLook) && G.mouse.rmb){
         G.mouse.rmb = false;
         hideCastRing();
         if(cm.kind==='throw') confirmCast(true);
@@ -421,7 +461,7 @@ export function updatePlayer(dt){
     }
   } else hideCastRing();
 
-  const canShoot = (phase==='live'||phase==='planted') && !p.channel && G.now > P.equipUntil && !G.buyOpen && G.locked && !G.castMode;
+  const canShoot = (phase==='live'||phase==='planted') && !p.channel && G.now > P.equipUntil && !G.buyOpen && (G.locked || G.freeLook) && !G.menuOpen && !G.castMode && !G.smokeMode;
   if(canShoot && G.mouse.lmb){
     if(G.now<(p.abilityState?.overdriveUntil||0)&&(p.resources?.energy||0)>0){
       if(G.now>=w.nextFire){
@@ -500,6 +540,7 @@ export function updatePlayer(dt){
 
   // interact (plant/defuse)
   G.hooks.interactTick?.(p, dt);
+  G.pickupPressed = false;
 
   // 下烟模式（Omen · 原版幽影式）：瞄准指针可越过墙体投至远处地面，左键投放
   if(G.smokeMode){
@@ -538,8 +579,8 @@ export function updatePlayer(dt){
   updateCamera(p, dt);
 }
 
-import { hitSpheres } from './combat.js?v=30';
-import { raySphere } from './utils.js?v=30';
+import { hitSpheres } from './combat.js?v=31';
+import { raySphere } from './utils.js?v=31';
 function traceThroughWalls(o, dir, e){
   let best = null;
   for(const s of hitSpheres(e)){
@@ -678,7 +719,8 @@ export function updateObserver(dt){
     }
     const t = alive[P.spectateIdx % alive.length];
     if(t !== obsTarget) obsTarget = t;
-    G.spectatingEnt = t;
+    G.spectatingEnt = obsFP ? t : null;
+    G.observerTarget = t;
     cam.rotation.order = 'YXZ';
     if(obsFP){
       // 第一人称：直接使用目标视角
@@ -729,6 +771,7 @@ export function updateObserver(dt){
     }
   } else {
     G.spectatingEnt = null;
+    G.observerTarget = null;
     cam.position.lerp(new THREE.Vector3(0, 42, 12), Math.min(1, dt*3));
     cam.rotation.order = 'YXZ';
     cam.rotation.set(-1.25, 0, 0);
@@ -737,15 +780,3 @@ export function updateObserver(dt){
   cam.updateProjectionMatrix();
   if(vmGroup) vmGroup.visible = false;
 }
-
-window.addEventListener('mousedown', ()=>{
-  if(G.player && !G.player.alive) P.spectateIdx++;
-});
-window.addEventListener('keydown', e=>{
-  if(!G.player && e.code==='Space'){
-    P.spectateIdx++;
-    const alive = G.ents.filter(e=>e.alive);
-    if(alive.length) obsTarget = alive[P.spectateIdx % alive.length];
-  }
-  if(!G.player && G.observer && e.code==='KeyV') toggleObserverView();
-});

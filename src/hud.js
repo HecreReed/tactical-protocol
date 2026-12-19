@@ -1,13 +1,15 @@
-import { G, saveSettings } from './state.js?v=30';
-import { WEAPONS, AGENTS, SKINS, DIFFICULTIES, L_ARMOR_COST, H_ARMOR_COST } from './config.js?v=30';
-import { MAPS, inAnyOpen, snapToNav, WORLD } from './map.js?v=30';
-import { fmtTime, clamp, dist2d, V3 } from './utils.js?v=30';
-import { curWeapon, eyePos, losBlocked } from './combat.js?v=30';
-import { tryBuyWeapon, tryBuyArmor, trySellWeapon, trySellArmor, sideOf } from './game.js?v=30';
-import { buyAbility, sellAbility } from './abilities.js?v=30';
-import { spawnSmoke, targetRing } from './effects.js?v=30';
-import { abilityIcon } from './icons.js?v=30';
-import { sfx, setVolume } from './audio.js?v=30';
+import { G, saveSettings } from './state.js?v=31';
+import { WEAPONS, AGENTS, SKINS, DIFFICULTIES, L_ARMOR_COST, H_ARMOR_COST } from './config.js?v=31';
+import { MAPS, inAnyOpen, snapToNav, WORLD } from './map.js?v=31';
+import { fmtTime, clamp, dist2d, V3 } from './utils.js?v=31';
+import { curWeapon, eyePos, losBlocked } from './combat.js?v=31';
+import { DEFUSE_SECONDS, PLANT_SECONDS } from './objective.js';
+import { scheduleAbilityEvent } from './abilityCore.js';
+import { weaponRefund, armorRefund, tryBuyWeapon, tryBuyArmor, trySellWeapon, trySellArmor, sideOf } from './game.js?v=31';
+import { buyAbility, sellAbility } from './abilities.js?v=31';
+import { spawnSmoke, targetRing } from './effects.js?v=31';
+import { abilityIcon } from './icons.js?v=31';
+import { sfx, setVolume } from './audio.js?v=31';
 
 const $ = id => document.getElementById(id);
 let els = {};
@@ -50,59 +52,63 @@ export function initHUD(){
   G.hooks.hudMsg = hudMsg;
   G.hooks.interactTip = interactTip;
   G.hooks.showBoard = showBoard;
-  G.hooks.closeBuy = ()=> setBuyOpen(false);
+  G.hooks.closeBuy = ()=>{
+    if(!G.buyOpen) return;
+    setBuyOpen(false);
+    G.hooks.pause();
+  };
   G.hooks.refreshBuy = buildBuyMenu;
   G.hooks.matchOver = matchOver;
-  G.hooks.flash = playerFlashed;
   G.hooks.openSmokeMap = openSmokeMap;
-  G.hooks.smokeMapKey = smokeMapKey;
-  G.hooks.dazed = playerDazed;
 
   els.smokeMapCanvas.addEventListener('click', smokeMapClick);
   els.smokeMap.addEventListener('contextmenu', e=>{ e.preventDefault(); closeSmokeMap(); });
 
-  $('buyClose').onclick = ()=> setBuyOpen(false);
+  $('buyClose').onclick = ()=> setBuyOpen(false,true);
+  $('buyReady').onclick = ready;
+  $('leaveMatch').onclick = ()=>{
+    if(confirm('退出本场比赛并返回选图？')) location.reload();
+  };
   $('gearBtn').onclick = ()=> openSettings();
   $('lockSettings').onclick = (e)=>{ e.stopPropagation(); openSettings(); };
   $('settingsClose').onclick = ()=> closeSettings();
   window.addEventListener('keydown', e=>{
-    if(e.code==='KeyB' && G.match && G.match.phase==='buy') setBuyOpen(!G.buyOpen);
-    if(e.code==='Escape' && G.buyOpen) setBuyOpen(false);
+    if(!els.settingsMenu.classList.contains('hidden')){
+      if(e.code==='Escape') closeSettings();
+      if(e.code==='KeyP') e.preventDefault();
+      return;
+    }
+    if(!G.match || G.match.phase==='over' || G.paused || e.repeat || e.defaultPrevented) return;
+    if(sMap.open){
+      if(smokeMapKey(e.code)) e.preventDefault();
+      return;
+    }
+    if(e.code==='Escape' && G.buyOpen) setBuyOpen(false,true);
+    else if(e.code==='Escape' && !G.locked) G.hooks.pause();
+    if(G.match.phase!=='buy') return;
+    if(e.code==='KeyB' && G.player) setBuyOpen(!G.buyOpen,true);
+    if(e.code==='Enter' && !(G.buyOpen && e.target===$('buyClose'))){
+      e.preventDefault();
+      ready();
+    }
   });
   buildSettings();
   prerenderMinimap();
 }
 
-// ---------- 闪光 ----------
-let flashTimer = null;
-function playerFlashed(dur){
-  const el = els.flashOverlay;
-  el.style.transition = 'none';
-  el.style.opacity = .96;
-  clearTimeout(flashTimer);
-  flashTimer = setTimeout(()=>{
-    el.style.transition = `opacity ${dur*.75}s ease-in`;
-    el.style.opacity = 0;
-  }, dur*250);
-}
-
-// ---------- concuss overlay ----------
-let dazeTimer = null;
-function playerDazed(dur){
-  const el = els.flashOverlay;
-  el.style.transition = 'none';
-  el.style.opacity = .38;
-  clearTimeout(dazeTimer);
-  dazeTimer = setTimeout(()=>{
-    el.style.transition = `opacity ${Math.min(1,dur*.5)}s ease-out`;
-    el.style.opacity = 0;
-  }, 120);
+function updateOverlays(p){
+  const flash = clamp(((p?.flashUntil||0)-G.now)/1.2,0,1);
+  const daze = clamp((p?.dazeUntil||0)-G.now,0,1);
+  els.flashOverlay.style.opacity = p?.alive ? Math.max(.96*flash*flash,.38*daze) : 0;
+  if(G.now>=bannerUntil) els.banner.classList.add('hidden');
+  if(G.now>=messageUntil) els.helpTip.classList.add('hidden');
 }
 
 // ---------- controller tactical targeting map ----------
 const sMap = { open:false, ent:null, key:null, placed:0 };
 function openSmokeMap(ent, key, mode='smoke'){
   if(sMap.open) return;
+  G.hooks.releaseInput?.();
   sMap.open = true; sMap.ent = ent; sMap.key = key; sMap.placed = 0; sMap.mode = mode;
   els.smokeMap.querySelector('h2').textContent = mode==='tp' ? '🌑 从影而袭 — 点击地图传送' : '🛰️ 空降烟幕 — 战术地图';
   els.smokeMap.classList.remove('hidden');
@@ -117,12 +123,8 @@ function closeSmokeMap(relock=true){
   els.smokeMap.classList.add('hidden');
   G.menuOpen = false;
   if(placed > 0 && key==='e' && ent) ent.abCd.e = G.now + (ent.ab[key]?.def.cd || 20);
-  if(relock && G.match && G.match.phase!=='over' && !G.buyOpen){
-    try {
-      const pr = G.renderer?.domElement?.requestPointerLock({ unadjustedMovement: true });
-      if(pr && pr.catch) pr.catch(()=> G.renderer?.domElement?.requestPointerLock());
-    } catch { G.renderer?.domElement?.requestPointerLock?.(); }
-  }
+  if(relock) G.hooks.requestLock?.();
+  else if(G.player && !G.locked) G.hooks.pause?.();
 }
 function smokeMapKey(code){
   if(!sMap.open) return false;
@@ -193,10 +195,10 @@ function smokeMapClick(e){
   sMap.placed++;
   const pt = V3(wx, 0, wz);
   targetRing(pt, 4.5, 1200);
-  setTimeout(()=>{ const p2=G.match?.phase; if(p2==='live'||p2==='planted') spawnSmoke(pt, 4.5, 19); }, 1100);
+  scheduleAbilityEvent(G.abilityEvents,G.now+1.1,()=>spawnSmoke(pt,4.5,19),'smoke');
   sfx.ability();
   drawSmokeMap();
-  if(slot.n <= 0) setTimeout(()=> closeSmokeMap(), 220);
+  if(slot.n <= 0) closeSmokeMap();
 }
 
 // ---------- 设置 ----------
@@ -254,14 +256,53 @@ function buildSettings(){
   }
 }
 export function openSettings(){
+  G.hooks.releaseInput?.();
   G.menuOpen = true;
+  buildSettings();
   els.settingsMenu.classList.remove('hidden');
   document.exitPointerLock?.();
 }
 function closeSettings(){
   G.menuOpen = false;
+  els.diffBtns.querySelectorAll('.diffBtn').forEach((b,i)=>b.classList.toggle('sel',DIFFICULTIES[i].diff===G.settings.diff));
   saveSettings();
   els.settingsMenu.classList.add('hidden');
+}
+
+function drawMapPreview(map){
+  const canvas = $('mapPreview'), ctx = canvas.getContext('2d');
+  const k = canvas.width/WORLD;
+  ctx.setTransform(k,0,0,k,canvas.width/2,canvas.height/2);
+  ctx.clearRect(-WORLD/2,-WORLD/2,WORLD,WORLD);
+  const rect = ([x,z,x2,z2])=>ctx.fillRect(x,z,x2-x,z2-z);
+  ctx.fillStyle = '#335164';
+  map.open.forEach(rect);
+  ctx.fillStyle = '#60899a';
+  map.platforms.forEach(rect);
+  map.bridges.forEach(rect);
+  ctx.fillStyle = '#101e29';
+  map.innerWalls.forEach(rect);
+  for(const [x,z,size] of map.crates) ctx.fillRect(x-size/2,z-size/2,size,size);
+  ctx.font = 'bold 6px Arial';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for(const [key,site] of Object.entries(map.sites)){
+    const [x,z] = site.plant;
+    ctx.fillStyle='#f5c56b44';
+    rect(site.rect);
+    ctx.fillStyle='#f5c56b';
+    ctx.beginPath(); ctx.arc(x,z,5,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#142330';
+    ctx.fillText(key,x,z+.3);
+  }
+  for(const side of ['atk','def']){
+    ctx.fillStyle = side==='atk'?'#39d0c9':'#ff6975';
+    for(const [x,z] of map.spawns[side]){
+      ctx.beginPath(); ctx.arc(x,z,1.6,0,Math.PI*2); ctx.fill();
+    }
+  }
+  $('mapName').textContent = map.name;
+  $('mapDesc').textContent = map.desc;
 }
 
 // ---------- 开局选择（两步式：先选图 → 再选特工） ----------
@@ -277,22 +318,28 @@ export function showAgentSelect(cb){
   toStep(1);
   // 地图
   let mapSel = MAPS[0].id;
+  drawMapPreview(MAPS[0]);
   els.mapCards.innerHTML = '';
   MAPS.forEach((m,i)=>{
-    const card = document.createElement('div');
+    const card = document.createElement('button');
     card.className = 'mapCard' + (i===0?' sel':'');
-    card.innerHTML = `<h3>${m.name}</h3><div class="d">${m.desc}</div>`;
+    card.title = m.desc;
+    card.setAttribute('aria-pressed', i===0);
+    card.innerHTML = `<span>${String(i+1).padStart(2,'0')}</span><h3>${m.name}</h3>`;
     card.onclick = ()=>{
       mapSel = m.id;
-      els.mapCards.querySelectorAll('.mapCard').forEach(x=>x.classList.remove('sel'));
-      card.classList.add('sel');
+      drawMapPreview(m);
+      for(const item of els.mapCards.children){
+        item.classList.toggle('sel',item===card);
+        item.setAttribute('aria-pressed',item===card);
+      }
     };
     els.mapCards.appendChild(card);
   });
   // 难度
   els.diffBtns.innerHTML = '';
   DIFFICULTIES.forEach(d=>{
-    const b = document.createElement('div');
+    const b = document.createElement('button');
     b.className = 'diffBtn' + (G.settings.diff===d.diff?' sel':'');
     b.textContent = d.name;
     b.onclick = ()=>{
@@ -303,10 +350,26 @@ export function showAgentSelect(cb){
     els.diffBtns.appendChild(b);
   });
   // 特工
+  const roles = {all:'全部',Duelist:'决斗',Initiator:'先锋',Controller:'控场',Sentinel:'哨卫'};
+  for(const [role,label] of Object.entries(roles)){
+    const button = document.createElement('button');
+    button.textContent = label;
+    button.className = role==='all' ? 'ghost sel' : 'ghost';
+    button.onclick = ()=>{
+      for(const b of $('roles').children) b.classList.toggle('sel',b===button);
+      for(const card of els.agentCards.children) card.classList.toggle('hidden',role!=='all' && card.dataset.role!==role);
+    };
+    $('roles').appendChild(button);
+  }
   els.agentCards.innerHTML = '';
   for(const [key,a] of Object.entries(AGENTS)){
     const card = document.createElement('div');
     card.className = 'agentCard';
+    card.dataset.role = a.role;
+    card.tabIndex = 0;
+    card.onkeydown = e=>{
+      if(e.code==='Enter' || e.code==='Space'){ e.preventDefault(); card.click(); }
+    };
     card.style.setProperty('--ac', '#'+a.color.toString(16).padStart(6,'0'));
     card.innerHTML = `<img class="portrait" src="${a.portrait}" alt="${a.name}"><h2>${a.name}</h2><div class="role">${a.role} · ${a.desc}</div>
       <ul>
@@ -323,29 +386,32 @@ export function showAgentSelect(cb){
     els.agentCards.appendChild(card);
   }
   // 观战模式按钮（第 1 步即可观战）
-  const obsBtn = document.createElement('button');
-  obsBtn.className = 'obsBtn';
-  obsBtn.textContent = '🎥 观战模式（只看 AI 对战）';
-  obsBtn.style.cssText = 'margin-left:12px;padding:10px 22px;font-size:14px;background:#1a2a36;border:1px solid #39d0c9;color:#39d0c9;border-radius:6px;cursor:pointer;';
-  obsBtn.onmouseenter = ()=> obsBtn.style.background='#223644';
-  obsBtn.onmouseleave = ()=> obsBtn.style.background='#1a2a36';
+  const obsBtn = document.querySelector('.obsBtn');
   obsBtn.onclick = ()=>{
     els.agentSelect.classList.add('hidden');
     els.hud.classList.remove('hidden');
     cb(mapSel, null, true);
   };
-  $('toAgents').parentElement.appendChild(obsBtn);
 }
 
 // ---------- buy ----------
-export function setBuyOpen(open){
-  if(open && G.match?.phase!=='buy') return;
+function ready(){
+  if(G.match?.phase!=='buy' || G.paused || G.menuOpen) return;
+  if(G.buyOpen) setBuyOpen(false,true);
+  G.match.tPhase = G.now;
+}
+
+export function setBuyOpen(open, relock=false){
+  if(!G.player || G.paused || G.menuOpen || (open && G.match?.phase!=='buy')) return;
+  if(!open && els.buyMenu.contains(document.activeElement)) document.activeElement.blur();
   G.buyOpen = open;
   els.buyMenu.classList.toggle('hidden', !open);
   if(open){
+    G.hooks.releaseInput?.();
     document.exitPointerLock?.();
+    els.buyMenu.scrollTop = 0;
     buildBuyMenu();
-  }
+  } else if(relock) G.hooks.requestLock?.();
 }
 
 function buildBuyMenu(){
@@ -363,7 +429,7 @@ function buildBuyMenu(){
       const slot = w.cat==='pistol' ? 'secondary' : 'primary';
       const owned = p.weapons[slot]?.id===w.id;
       const sellable = owned && p.weapons[slot].boughtRound===m.round && w.cost>0;
-      const cls = owned ? (sellable?'owned sellable':'owned') : (p.money<w.cost?'noafford':'');
+      const cls = owned ? (sellable?'owned sellable':'owned') : (p.money+weaponRefund(w.id)<w.cost?'noafford':'');
       html += `<div class="bitem ${cls}" data-w="${w.id}"><div class="nm">${w.name}</div><div class="pr">¥ ${w.cost}</div></div>`;
     }
     html += `</div></div>`;
@@ -375,11 +441,17 @@ function buildBuyMenu(){
   });
 
   const a = AGENTS[p.agent];
-  const armorSellable = p.armorPurchase && p.armorPurchase.round===m.round && p.armorPurchase.spent>0;
-  const armorCls = (owned)=> owned ? (armorSellable?'owned sellable':'owned') : '';
+  const refund = armorRefund();
+  const armor = (id,label,hp,cost)=>{
+    const owned = p.armor>=hp;
+    const sellable = refund>0 && p.armor===hp;
+    const cls = sellable?'owned sellable':owned?'owned':p.money+refund<cost?'noafford':'';
+    const price = owned ? cost : cost-refund;
+    return `<div class="bitem ${cls}" data-a="${id}"><div class="nm">${label} +${hp}</div><div class="pr">${!owned&&refund?'补差价 ':''}¥ ${price}</div></div>`;
+  };
   let rhtml = `<div class="bcat"><h3>护甲</h3><div class="bgrid">
-    <div class="bitem ${p.armor>=25?armorCls(true):p.money<L_ARMOR_COST?'noafford':''}" data-a="l"><div class="nm">轻型护甲 +25</div><div class="pr">¥ ${L_ARMOR_COST}</div></div>
-    <div class="bitem ${p.armor>=50?armorCls(true):p.money<H_ARMOR_COST?'noafford':''}" data-a="h"><div class="nm">重型护甲 +50</div><div class="pr">¥ ${H_ARMOR_COST}</div></div>
+    ${armor('l','轻型护甲',25,L_ARMOR_COST)}
+    ${armor('h','重型护甲',50,H_ARMOR_COST)}
   </div></div>`;
   rhtml += `<div class="bcat"><h3>技能 — ${a.name}</h3><div class="bgrid">`;
   for(const k of ['c','q']){
@@ -392,12 +464,12 @@ function buildBuyMenu(){
   rhtml += `</div></div>
   <div class="bcat"><h3>说明</h3>
   <div style="font-size:12px;color:#8b978f;line-height:2">
-  左键购买 · <b style="color:#f5c56b">右键出售本回合购买的武器（全额退款）</b><br>
-  经济：击杀 +200 · 下包全队 +300 · 胜利 +3000<br>连败补偿 1900/2400/2900 · 存活保留装备<br>购买阶段结束自动开局</div></div>`;
+  左键购买 · <b style="color:#f5c56b">右键退回本回合购买的装备或技能</b><br>
+  经济：击杀 +200 · 下包全队 +300 · 胜利 +3000<br>连败补偿 1900/2400/2900 · 存活保留装备<br>本回合换购只补差价</div></div>`;
   els.buyRight.innerHTML = rhtml;
   els.buyRight.querySelectorAll('[data-a]').forEach(el=>{
     el.onclick = ()=>{ if(tryBuyArmor(el.dataset.a==='h')) buildBuyMenu(); };
-    el.oncontextmenu = (e)=>{ e.preventDefault(); if(trySellArmor()) buildBuyMenu(); };
+    el.oncontextmenu = (e)=>{ e.preventDefault(); if(el.classList.contains('sellable') && trySellArmor()) buildBuyMenu(); };
   });
   els.buyRight.querySelectorAll('[data-ab]').forEach(el=>{
     el.onclick = ()=>{ if(buyAbility(G.player, el.dataset.ab)){ sfx.buy(); buildBuyMenu(); } else sfx.deny(); };
@@ -434,21 +506,19 @@ function damaged(){
   vigT = setTimeout(()=> els.vignette.style.opacity = 0, 320);
 }
 
-let banT = 0;
+let bannerUntil = 0;
 function banner(big, sub, dur=2.5){
   els.banner.classList.remove('hidden');
   els.bannerBig.textContent = big;
   els.bannerSub.textContent = sub || '';
-  clearTimeout(banT);
-  banT = setTimeout(()=> els.banner.classList.add('hidden'), dur*1000);
+  bannerUntil = G.now + dur;
 }
 
-let msgT = 0;
+let messageUntil = 0;
 function hudMsg(text){
   els.helpTip.textContent = text;
   els.helpTip.classList.remove('hidden');
-  clearTimeout(msgT);
-  msgT = setTimeout(()=> els.helpTip.classList.add('hidden'), 3500);
+  messageUntil = G.now + 3.5;
 }
 
 function interactTip(tip, channel, prog){
@@ -456,12 +526,16 @@ function interactTip(tip, channel, prog){
   if(tip && !channel) els.interactTip.textContent = tip;
   els.progWrap.classList.toggle('hidden', !channel);
   if(channel){
-    els.progLabel.textContent = channel==='plant' ? '正在安放 SPIKE' : '正在拆除 SPIKE';
+    const plant = channel==='plant';
+    const remaining = (1-prog)*(plant?PLANT_SECONDS:DEFUSE_SECONDS);
+    els.progWrap.classList.toggle('defusing',!plant);
+    els.progLabel.textContent = `${plant?'安放':'拆除'} SPIKE · ${remaining.toFixed(1)} 秒`;
     els.progBar.style.width = `${clamp(prog,0,1)*100}%`;
   }
 }
 
 function showBoard(show){
+  if(!G.match) return;
   els.scoreboard.classList.toggle('hidden', !show);
   if(!show) return;
   const m = G.match;
@@ -632,6 +706,7 @@ export function updateHUD(){
   const m = G.match, p = G.player;
   if(!m) return;
 
+  updateOverlays(p);
   // 站在烟雾里：全屏烟雾遮罩（修复烟内能看到外面的 bug）
   if(els.smokeFog){
     let inSmoke = false;
@@ -666,7 +741,22 @@ export function updateHUD(){
   else if(m.phase==='end') els.clock.textContent = '—';
   else els.clock.textContent = fmtTime(t);
   els.clock.classList.toggle('danger', m.phase==='planted' || (m.phase==='live' && t<20));
-  els.spikeTag.classList.toggle('hidden', m.phase!=='planted');
+  if(G.buyOpen) $('buyTimer').textContent = fmtTime(t);
+  const sp = m.spike;
+  let objective = '';
+  if(m.phase==='planted') objective = `${sp.site} 点 · SPIKE 已安放`;
+  else if(m.phase==='buy' || m.phase==='live'){
+    if(sp.state==='dropped') objective = 'SPIKE 已掉落';
+    else if(m.allySide==='atk' || G.observer){
+      objective = `${sp.carrier===p?'你':sp.carrier.name} 携带 SPIKE · ${m.plan.site} 点`;
+    }
+  }
+  els.spikeTag.textContent = objective;
+  els.spikeTag.classList.toggle('hidden', !objective);
+  els.spikeTag.classList.toggle('carried', sp.state==='carried');
+  if(G.observer && G.observerTarget){
+    $('observerName').textContent = `${G.observerTarget.name} · ${G.spectatingEnt?'第一':'第三'}人称`;
+  }
 
   // alive dots
   const allies = G.ents.filter(e=>e.team==='ally');
@@ -682,6 +772,7 @@ export function updateHUD(){
 
   if(!p){
     // 观战模式：隐藏玩家专属 UI，保留雷达/队伍状态
+    $('observerName').classList.remove('hidden');
     els.hpBox?.classList.add('hidden');
     els.ammoBox?.classList.add('hidden');
     els.money?.classList.add('hidden');
@@ -702,7 +793,7 @@ export function updateHUD(){
 
   // hp
   els.hpNum.textContent = Math.ceil(p.hp);
-  els.armorNum.textContent = p.armor;
+  els.armorNum.textContent = Math.ceil(p.armor);
   els.hpBar.style.transform = `scaleX(${clamp(p.hp/100,0,1)})`;
   els.armorBar.style.transform = `scaleX(${clamp(p.armor/50,0,1)})`;
   els.money.textContent = `¥ ${p.money}`;
@@ -789,4 +880,5 @@ function renderTeamBar(){
 
 export function showLockHint(show){
   els.lockHint.classList.toggle('hidden', !show);
+  if(show) $('pauseInfo').textContent = `${G.map.name} · 回合 ${G.match.round} · ${fmtTime(G.match.tPhase-G.now)}`;
 }

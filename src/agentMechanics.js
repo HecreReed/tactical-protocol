@@ -59,7 +59,7 @@ export function resolveAgentFatality(ent, now){
     returnToAnchor(ent);
     return { prevented:true, mode:'return' };
   }
-  if(ent.agent==='kayo' && now <= (ent.abilityState?.nullCmdUntil||0)){
+  if(ent.agent==='kayo' && ent.channel!=='downed' && now < (ent.abilityState?.nullCmdUntil||0)){
     ent.hp = 1;
     ent.channel = 'downed';
     ent.abilityState.downedUntil = now + 15;

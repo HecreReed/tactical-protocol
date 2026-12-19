@@ -92,11 +92,14 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 #interactTip{position:absolute;left:50%;top:60%;transform:translateX(-50%);font-size:15px;letter-spacing:2px;background:var(--panel);padding:6px 16px;border:1px solid #2b3b47}
 #progWrap{position:absolute;left:50%;top:66%;transform:translateX(-50%);width:280px;background:var(--panel);padding:8px 10px}
 #progLabel{font-size:12px;letter-spacing:3px;text-align:center;color:var(--gold);margin-bottom:6px}
-#progBar{height:8px;background:#24333f}#progBar>i{display:block;height:100%;background:var(--gold);width:0}
+#progWrap.defusing #progBar::after{content:"";position:absolute;top:0;bottom:0;left:50%;width:2px;background:var(--white)}
+#progBar{position:relative;height:8px;background:#24333f}#progBar>i{display:block;height:100%;background:var(--gold);width:0}
 #banner{position:absolute;left:50%;top:32%;transform:translateX(-50%);text-align:center}
 #bannerBig{font-size:52px;font-weight:900;letter-spacing:10px;text-shadow:0 2px 18px rgba(0,0,0,.7)}
 #bannerSub{font-size:15px;letter-spacing:4px;color:var(--dim);margin-top:6px}
-#spikeTag{position:absolute;left:50%;top:76px;transform:translateX(-50%);color:var(--red);font-size:13px;letter-spacing:3px;background:var(--panel);padding:4px 14px;border:1px solid var(--red)}
+#observerName{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);padding:8px 16px;border-left:3px solid var(--teal);font-size:15px;background:var(--panel);white-space:nowrap}
+#spikeTag.carried{color:var(--gold);border-color:#846c3d}
+#spikeTag{white-space:nowrap;position:absolute;left:50%;top:96px;transform:translateX(-50%);color:var(--red);font-size:13px;letter-spacing:3px;background:var(--panel);padding:4px 14px;border:1px solid var(--red)}
 #vignette{position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,transparent 55%,rgba(255,30,40,.55) 100%);transition:opacity .25s}
 #scope{position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at center,transparent 26%,rgba(2,6,10,.985) 27%)}
 #scope::before,#scope::after{content:"";position:absolute;background:rgba(0,0,0,.8)}
@@ -132,30 +135,51 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 .stepBtns button{padding:11px 34px;font-size:15px;letter-spacing:3px;background:var(--red);border:0;color:#fff;font-weight:700;cursor:pointer;border-radius:4px}
 .stepBtns button.ghost{background:#131e29;border:1px solid #24333f;color:var(--dim)}
 .stepBtns button.ghost:hover{color:var(--white);border-color:var(--teal)}
-#stepMaps,#stepAgents{display:flex;flex-direction:column;align-items:center}
+#stepAgents{display:flex;flex-direction:column;align-items:center}
+#stepMaps{display:grid;grid-template-columns:42fr 58fr;gap:clamp(20px,4vw,52px);width:min(1030px,100%);margin-top:10px}
+#preview{background-color:#0b151f;background-image:linear-gradient(#20344255 1px,transparent 1px),linear-gradient(90deg,#20344255 1px,transparent 1px);background-size:24px 24px;border:1px solid #304351;display:flex;flex-direction:column;justify-content:space-between;min-width:0}
+#mapPreview{width:100%;max-width:390px;margin:auto;display:block}
+#preview figcaption{display:flex;gap:16px;align-items:center;border-top:1px solid #304351;background:#101f2b;padding:14px 18px}
+#mapName{letter-spacing:3px;white-space:nowrap;color:var(--teal);font-size:21px}
+#mapDesc{color:#b2c2ca;font-size:12px;line-height:1.6}
+.choices{display:flex;flex-direction:column;justify-content:space-between;gap:14px;min-width:0}
+.choiceLabel{font-size:13px;color:#a9bbc6;letter-spacing:3px;display:flex;align-items:center;gap:10px}
+.choiceLabel::after{content:"";height:1px;background:#293b49;flex:1}
+.choiceLabel span{order:1;font-weight:700;color:var(--teal)}
+.stepBtns{gap:12px}
+.choices .stepBtns button{flex:1;white-space:nowrap;padding:14px 4px}
+#toAgents:hover{background:#ee3847}
+#agentTools{margin:2px 0 18px;flex-wrap:wrap;gap:10px}
+#roles{display:flex;gap:6px}
+#agentTools button{font-size:13px;letter-spacing:1px;padding:8px 14px}
+#agentTools button.sel{color:var(--teal);border-color:var(--teal)}
+#agentSelect button{font-family:inherit}
 
 /* ---------- Buy menu ---------- */
-#buyMenu{position:fixed;inset:6% 8%;background:rgba(10,17,24,.96);border:1px solid #24333f;z-index:20;padding:22px 30px;overflow-y:auto;pointer-events:auto}
-#buyMenu h1{font-size:22px;letter-spacing:6px;color:var(--white);border-bottom:2px solid var(--red);display:inline-block;padding-bottom:4px}
-#buyMoney{float:right;font-size:24px;color:var(--gold);font-weight:800}
+#buyMenu{position:fixed;inset:5% max(5%,(100vw - 1120px)/2);background:rgba(10,17,24,.97);border:1px solid #314554;z-index:20;padding:0 26px 16px;overflow-y:auto;pointer-events:auto}
+#buyMenu header{display:flex;align-items:center;gap:18px;position:sticky;top:0;background:#0a1118;z-index:1;padding:16px 0;border-bottom:1px solid #314554}
+#buyMenu h1{font-size:21px;letter-spacing:4px}
+#buyTimer{font-size:20px;color:var(--teal);font-variant-numeric:tabular-nums}
+#buyMoney{margin-left:auto;font-size:22px;color:var(--gold);font-weight:800}
+#buyMenu button{font-size:13px;font-weight:600;padding:9px 14px;letter-spacing:1px;cursor:pointer;border:1px solid #314554;color:var(--white);background:#131e29}
+#buyMenu button:hover{border-color:var(--teal)}
+#buyMenu #buyReady{color:#06222a;background:var(--teal)}
+#buyMenu #buyReady:hover{background:#75e6e1}
 .buyCols{display:grid;grid-template-columns:1.5fr 1fr;gap:26px;margin-top:14px}
 .bcat{margin-bottom:10px}
 .bcat h3{font-size:12px;letter-spacing:3px;color:var(--dim);margin:10px 0 6px}
 .bgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
 .bitem{background:#141f2a;border:1px solid #24333f;padding:8px 10px;cursor:pointer;position:relative}
 .bitem:hover{border-color:var(--teal);background:#182835}
-.bitem .nm{font-size:14px;font-weight:700;letter-spacing:1px}
+.bitem .nm{overflow-wrap:anywhere;font-size:14px;font-weight:700;letter-spacing:1px}
 .bitem .pr{font-size:12px;color:var(--gold)}
 .bitem.owned{border-color:var(--teal)}
-.bitem.owned::after{content:"已装备";position:absolute;right:6px;top:6px;font-size:10px;color:var(--teal)}
-.bitem.sellable::after{content:"已装备 · 右键出售";color:var(--gold)}
+.bitem.owned::after{content:"已装备";position:absolute;right:6px;bottom:8px;font-size:10px;color:var(--teal)}
+.bitem.sellable::after{content:"右键退回";color:var(--gold)}
 .bitem.noafford{opacity:.4;cursor:not-allowed}
 .abitem .nm .abIcon{width:15px;height:15px;object-fit:contain;vertical-align:-3px;margin-right:4px}
-#buyClose{position:absolute;right:18px;top:14px;font-size:13px;color:var(--dim);cursor:pointer;letter-spacing:2px}
-#buyClose:hover{color:var(--white)}
-
 /* ---------- Scoreboard ---------- */
-#scoreboard{position:fixed;left:50%;top:12%;transform:translateX(-50%);width:640px;background:rgba(10,17,24,.95);border:1px solid #24333f;z-index:18;padding:16px 22px}
+#scoreboard{position:fixed;left:50%;top:12%;transform:translateX(-50%);width:min(640px,96vw);max-height:85vh;overflow:auto;background:rgba(10,17,24,.95);border:1px solid #24333f;z-index:18;padding:16px 22px}
 #scoreboard h2{font-size:15px;letter-spacing:4px;margin-bottom:8px}
 #scoreboard table{width:100%;border-collapse:collapse;font-size:13px}
 #scoreboard th{color:var(--dim);font-weight:400;text-align:left;padding:3px 6px;font-size:11px;letter-spacing:1px}
@@ -182,21 +206,25 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 .agentCard ul .k{color:var(--dim);font-size:9px;width:9px;flex:none}
 .agentCard ul b{color:var(--white);white-space:normal;overflow:visible;min-width:0;flex:1}
 .agentCard ul i{color:var(--dim);font-style:normal;font-size:9px;margin-left:auto;flex:none}
-#mapCards{display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap;justify-content:center;max-width:1080px}
-.mapCard{width:150px;background:#131e29;border:1px solid #24333f;padding:10px 12px;cursor:pointer;text-align:center;transition:.15s}
-.mapCard:hover{border-color:var(--teal)}
-.mapCard.sel{border-color:var(--teal);background:#15303a;box-shadow:0 0 14px rgba(57,208,201,.25)}
-.mapCard h3{font-size:18px;letter-spacing:4px}
-.mapCard .d{font-size:11px;color:var(--dim);margin-top:4px}
-#diffBtns{display:flex;gap:8px;margin-bottom:18px}
-.diffBtn{background:#131e29;border:1px solid #24333f;color:var(--dim);padding:6px 20px;cursor:pointer;font-size:13px;letter-spacing:2px}
+#mapCards,#diffBtns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.mapCard,.diffBtn{background:#142330;border:1px solid #2a3c49;cursor:pointer;color:var(--white);transition:background .15s,border-color .15s}
+.mapCard{position:relative;padding:19px 0 15px}
+.mapCard:hover,.diffBtn:hover{border-color:var(--teal)}
+.mapCard.sel{border-color:var(--teal);background:#15343d;color:var(--teal)}
+.mapCard h3{font-size:16px;letter-spacing:3px}
+.mapCard span{position:absolute;top:4px;left:7px;color:#748e9f;font-size:10px;font-variant-numeric:tabular-nums}
+.mapCard.sel span{color:var(--teal)}
+.diffBtn{padding:10px 0;font-size:14px;letter-spacing:2px;color:#b3c1ca}
 .diffBtn.sel{border-color:var(--red);color:var(--white);background:#2a1a20}
 #gearBtn{position:absolute;top:18px;right:24px;font-size:14px;color:var(--dim);cursor:pointer;letter-spacing:2px;border:1px solid #24333f;padding:6px 16px;background:#131e29}
 #gearBtn:hover{color:var(--white);border-color:var(--teal)}
-#lockHint{position:fixed;inset:0;z-index:15;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;background:rgba(5,10,15,.55);pointer-events:auto}
-#lockHint .enterBtn{font-size:20px;letter-spacing:6px;background:var(--panel);padding:16px 40px;border:1px solid var(--teal);cursor:pointer}
-#lockHint .setBtn{font-size:13px;letter-spacing:3px;background:var(--panel);padding:8px 22px;border:1px solid #24333f;color:var(--dim);cursor:pointer}
-#lockHint .setBtn:hover{color:var(--white)}
+#lockHint{position:fixed;inset:0;z-index:35;display:grid;place-items:center;background:rgba(5,10,15,.73);backdrop-filter:blur(6px);pointer-events:auto}
+#lockHint section{display:grid;gap:12px;text-align:center;background:#0e1923;padding:26px 32px;width:min(360px,92vw);border:1px solid #314554;border-top:3px solid var(--teal)}
+#lockHint h2{font-size:24px;letter-spacing:5px}
+#pauseInfo{color:#97acba;font-size:14px;margin-bottom:8px}
+#lockHint button{font-size:15px;letter-spacing:2px;cursor:pointer;padding:11px;background:#152634;border:1px solid #314554;color:var(--white)}
+#lockHint .enterBtn{color:#06222a;background:var(--teal);font-weight:700}
+#lockHint button:hover{border-color:var(--white)}
 #endScreen .big{font-size:64px;font-weight:900;letter-spacing:12px}
 #endScreen .win{color:var(--teal)} #endScreen .lose{color:var(--red)}
 #endScreen button{margin-top:30px;background:var(--red);border:0;color:#fff;font-size:16px;letter-spacing:4px;padding:12px 42px;cursor:pointer;font-weight:700}
@@ -206,11 +234,12 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 /* ---------- controller tactical map ---------- */
 #smokeMap{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:22;background:rgba(8,14,20,.96);border:1px solid var(--gold);padding:14px 18px 12px;pointer-events:auto;text-align:center;box-shadow:0 0 40px rgba(0,0,0,.6)}
 #smokeMap h2{font-size:14px;letter-spacing:4px;color:var(--gold);margin-bottom:10px}
-#smokeMapCanvas{display:block;border:1px solid #24333f;cursor:crosshair;background:#0c141c}
+#smokeMapCanvas{width:min(460px,83vw,65vh);height:auto;display:block;border:1px solid #24333f;cursor:crosshair;background:#0c141c}
 #smokeMapInfo{margin-top:9px;font-size:12px;color:var(--dim);letter-spacing:2px}
 
 /* ---------- Settings ---------- */
-#settingsMenu{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:520px;background:rgba(10,17,24,.97);border:1px solid #24333f;z-index:40;padding:24px 30px;pointer-events:auto}
+#agentSelect:has(~ #settingsMenu:not(.hidden)),#lockHint:has(~ #settingsMenu:not(.hidden)){pointer-events:none}
+#settingsMenu{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,94vw);max-height:94vh;overflow-y:auto;background:rgba(10,17,24,.97);border:1px solid #24333f;z-index:40;box-shadow:0 0 0 100vmax #070e16bd;padding:24px 30px;pointer-events:auto}
 #settingsMenu h1{font-size:20px;letter-spacing:5px;border-bottom:2px solid var(--teal);display:inline-block;padding-bottom:4px;margin-bottom:16px}
 .setRow{display:flex;align-items:center;gap:14px;margin-bottom:14px}
 .setRow label{width:90px;font-size:13px;color:var(--dim);letter-spacing:2px}
@@ -225,26 +254,67 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 .skinItem.sel{border-color:var(--gold)}
 #settingsClose{margin-top:16px;width:100%;background:var(--teal);border:0;color:#06222a;font-size:14px;letter-spacing:4px;padding:10px 0;cursor:pointer;font-weight:700}
 
+@media (max-width:1180px){
+  #teamBar{top:256px;left:10px;max-height:42vh}
+}
+@media (max-width:800px){
+  #stepMaps{display:flex;flex-direction:column;gap:16px;max-width:580px}
+  #preview{flex-direction:row}
+  #mapPreview{width:48%;margin:0;align-self:center}
+  #preview figcaption{flex-direction:column;justify-content:center;align-items:start;gap:6px;width:52%;border-left:1px solid #304351;border-top:0;padding:12px}
+  #mapDesc{font-size:11px}
+  .choices{gap:10px}
+  #mapCards,#diffBtns{gap:6px}
+  .mapCard{padding:13px 0}
+  .mapCard h3{font-size:15px}
+  .mapCard span{display:none}
+  .choices .stepBtns{margin-top:4px}
+  #agentTools button{font-size:12px;padding:7px 9px}
+  #agentCards{grid-template-columns:repeat(auto-fill,minmax(148px,1fr))}
+
+  #buyMenu{inset:2%;padding:0 12px 12px}
+  #buyMenu header{flex-wrap:wrap;gap:8px;padding:10px 0}
+  #buyMenu h1,#buyMoney,#buyTimer{font-size:16px}
+  #buyMenu button{font-size:12px;padding:7px}
+  .buyCols{grid-template-columns:1fr;gap:0}
+  .bgrid{grid-template-columns:repeat(auto-fit,minmax(128px,1fr))}
+}
 @media (max-width:600px){
+  #agentSelect{padding-top:54px}
+  .overlay .sub{letter-spacing:1px;line-height:1.7;text-align:center;margin-bottom:6px}
+  .overlay h1{font-size:20px;letter-spacing:4px}
+  #gearBtn{top:10px;right:12px}
+  .stepBtns{flex-wrap:wrap;gap:8px;justify-content:center}
+  .stepBtns button{padding:10px 12px}
+  #settingsMenu{padding:14px}
+  .setRow{gap:6px}
+  .setRow label{width:62px;letter-spacing:0}
+  .setRow input{min-width:0}
+  .skinItem{font-size:11px;padding:5px}
+  #scoreboard{padding:6px}
+  #scoreboard th,#scoreboard td{padding:4px 2px;font-size:10px}
+  #buyMenu button{flex:1 1 42%}
+  #buyMoney{min-width:40%;text-align:right}
+
   #minimapBox{top:8px;left:8px;padding:4px}
   #minimap{width:138px;height:138px}
   #topbar{top:8px;left:auto;right:8px;transform:scale(.7);transform-origin:top right;padding-top:0;gap:8px}
   #teamBar,#combatReport{display:none}
-  #killfeed{top:78px;right:8px;max-width:210px;gap:2px}
+  #killfeed{top:86px;right:8px;max-width:210px;gap:2px}
   .kf{padding:2px 6px;font-size:9px;letter-spacing:0}
   .kf .w{font-size:8px;margin:0 3px}
-  #spikeTag{top:58px;font-size:10px;padding:3px 8px}
+  #spikeTag{top:58px;left:auto;right:8px;transform:none;letter-spacing:0;font-size:10px;padding:3px 8px}
   #bannerBig{font-size:30px;letter-spacing:5px}
   #bannerSub{font-size:11px;letter-spacing:2px}
   #hpBox{left:8px;bottom:8px;transform:scale(.68);transform-origin:bottom left}
   #ammoBox{right:8px;bottom:8px;transform:scale(.68);transform-origin:bottom right}
   #moneyBox,#ultBox{display:none}
-  #abilityBox{bottom:8px;transform:translateX(-50%) scale(.68);transform-origin:bottom center;gap:5px}
-  #helpTip{bottom:62px;max-width:88vw;text-align:center;font-size:9px;letter-spacing:1px}
+  #abilityBox{bottom:82px;transform:translateX(-50%) scale(.68);transform-origin:bottom center;gap:5px}
+  #helpTip{bottom:130px;max-width:88vw;text-align:center;font-size:9px;letter-spacing:1px}
 }
 </style>
 <script type="importmap">
-{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+{ "imports": { "three": "./vendor/three/three.module.min.js" } }
 </script>
 </head>
 <body>
@@ -268,6 +338,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
       <div class="alivedots enemy" id="dotsEnemy"></div>
     </div>
   </div>
+  <div id="observerName" class="hidden"></div>
   <div id="spikeTag" class="hidden">SPIKE 已安放</div>
   <div id="combatReport" class="hidden"></div>
   <div id="minimapBox"><canvas id="minimap" width="230" height="230"></canvas></div>
@@ -299,8 +370,12 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 </div>
 
 <div id="buyMenu" class="hidden">
-  <span id="buyClose">关闭 [B]</span>
-  <h1>购买阶段</h1><span id="buyMoney">¥ 800</span>
+  <header>
+    <h1>购买阶段</h1><span id="buyTimer">0:30</span>
+    <span id="buyMoney">¥ 800</span>
+    <button id="buyClose">关闭 [B]</button>
+    <button id="buyReady">提前开局 [Enter]</button>
+  </header>
   <div class="buyCols">
     <div id="buyWeapons"></div>
     <div id="buyRight"></div>
@@ -314,24 +389,40 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 </div>
 
 <div id="agentSelect" class="overlay">
-  <span id="gearBtn">⚙ 设置</span>
+  <button id="gearBtn">⚙ 设置</button>
   <h1>TACTICAL <span>PROTOCOL</span></h1>
   <div class="sub" id="selectSub">第 1 步 · 选择地图与难度</div>
   <div id="stepMaps">
-    <div id="mapCards"></div>
-    <div id="diffBtns"></div>
-    <div class="stepBtns"><button id="toAgents">下一步 · 选择特工 →</button></div>
+    <figure id="preview">
+      <canvas id="mapPreview" width="760" height="760" aria-label="地图平面图"></canvas>
+      <figcaption><strong id="mapName"></strong><span id="mapDesc"></span></figcaption>
+    </figure>
+    <div class="choices">
+      <div class="choiceLabel">作战地图<span>5 V 5</span></div>
+      <div id="mapCards"></div>
+      <div class="choiceLabel">AI 难度</div>
+      <div id="diffBtns"></div>
+      <div class="stepBtns"><button id="toAgents">选择特工 →</button><button class="obsBtn ghost">观战 AI 对局</button></div>
+    </div>
   </div>
   <div id="stepAgents" class="hidden">
+    <div class="stepBtns" id="agentTools">
+      <button id="backMaps" class="ghost">← 返回选图</button>
+      <div id="roles"></div>
+    </div>
     <div id="agentCards"></div>
-    <div class="stepBtns"><button id="backMaps" class="ghost">← 返回选图</button></div>
   </div>
-  <div class="sub" style="margin-top:22px">WASD 移动 · Shift 静步 · Ctrl 蹲 · 左键开火 · 右键瞄准 · R 换弹 · B 购买 · C/Q/E 技能 · X 大招 · F 安放/拆除/拾取 · Tab 计分板</div>
+  <div class="sub" style="margin-top:22px">WASD 移动 · Shift 静步 · Ctrl 蹲 · 左键开火 · 右键瞄准 · R 换弹 · B 购买 · C/Q/E 技能 · X 大招 · F 安放/拆除/拾取 · Tab 计分板 · P 暂停</div>
 </div>
 
 <div id="lockHint" class="hidden">
-  <div class="enterBtn">点 击 进 入 战 场</div>
-  <div class="setBtn" id="lockSettings">⚙ 设 置</div>
+  <section>
+    <h2>比赛暂停</h2>
+    <div id="pauseInfo"></div>
+    <button class="enterBtn">继续比赛 [P]</button>
+    <button id="lockSettings">设置</button>
+    <button id="leaveMatch">返回选图</button>
+  </section>
 </div>
 
 <div id="settingsMenu" class="hidden">
@@ -362,6 +453,6 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
   <button onclick="location.reload()">再 来 一 局</button>
 </div>
 
-<script type="module" src="./src/main.js?v=30"></script>
+<script type="module" src="./src/main.js?v=31"></script>
 </body>
 </html>

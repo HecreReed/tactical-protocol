@@ -4,12 +4,12 @@
   "description": "Web-based Valorant-like tactical shooter",
   "type": "module",
   "scripts": {
-    "start": "python3 -m http.server 8080",
+    "start": "python3 -m http.server 8080 --protocol HTTP/1.1",
     "test": "node --test",
     "sync:agents": "node tools/sync_agents.mjs",
-    "smoke": "node tools/smoke_game.mjs",
+    "smoke": "node tools/smoke_game.mjs && node tools/smoke_match.mjs",
     "simulate": "node tools/simulate_bots.mjs",
-    "validate": "node --input-type=module -e \"import {validateMaps} from './src/map.js'; console.log(JSON.stringify(validateMaps(),null,2))\""
+    "validate": "node tools/check_maps.mjs && node --input-type=module -e \"import {validateMaps} from './src/map.js'; console.log(JSON.stringify(validateMaps(),null,2))\""
   },
   "dependencies": {
     "three": "^0.160.0"

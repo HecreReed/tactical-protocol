@@ -1,14 +1,14 @@
 import * as THREE from 'three';
-import { G } from './state.js?v=30';
-import { buildMap } from './map.js?v=30';
-import { initFX, updateFX, pulseBarriers } from './effects.js?v=30';
-import { initAudio } from './audio.js?v=30';
-import { initHUD, showAgentSelect, updateHUD, renderMinimapStatic, showLockHint, setBuyOpen } from './hud.js?v=30';
-import { initPlayerInput, updatePlayer, buildViewModel, updateObserver } from './player.js?v=30';
-import { updateBots } from './bots.js?v=30';
-import { startMatch, updateGame } from './game.js?v=30';
-import { updateProjectiles, tickHealAndZones, updateDeployables } from './abilities.js?v=30';
-import { warmUpFX } from './effects.js?v=30';
+import { G } from './state.js?v=31';
+import { buildMap } from './map.js?v=31';
+import { initFX, updateFX, pulseBarriers } from './effects.js?v=31';
+import { initAudio } from './audio.js?v=31';
+import { initHUD, showAgentSelect, updateHUD, renderMinimapStatic, showLockHint, setBuyOpen } from './hud.js?v=31';
+import { releaseInput, initPlayerInput, updatePlayer, buildViewModel, updateObserver } from './player.js?v=31';
+import { updateBots } from './bots.js?v=31';
+import { startMatch, updateGame } from './game.js?v=31';
+import { updateProjectiles, tickHealAndZones, updateDeployables } from './abilities.js?v=31';
+import { warmUpFX } from './effects.js?v=31';
 
 let started = false;
 let sun = null;
@@ -95,67 +95,110 @@ function applyGraphics(){
 
 function initPointerLock(){
   const el = G.renderer.domElement;
-  const request = ()=>{
-    if(!started || G.buyOpen || G.menuOpen) return;
-    if(G.match?.phase==='over') return;
-    if(G.observer) return;
-    // unadjustedMovement：绕过系统鼠标加速，消除转视角抖动（不支持时回退）
+  function pause(){
+    if(!started || G.paused || G.match.phase==='over') return;
+    releaseInput();
+    G.paused = true;
+    document.exitPointerLock?.();
+    showLockHint(true);
+  }
+  function allowFreeLook(){
+    if(G.locked || G.freeLook || G.paused || G.buyOpen || G.menuOpen) return;
+    G.freeLook = true;
+    G.hooks.hudMsg?.('未锁定鼠标 · 可用方向键转向 · Esc 暂停');
+  }
+  async function request(){
+    if(!started || G.buyOpen || G.menuOpen || G.observer || G.locked || G.paused || G.match.phase==='over') return;
     try {
-      const pr = el.requestPointerLock({ unadjustedMovement: true });
-      if(pr && pr.catch) pr.catch(()=> el.requestPointerLock());
-    } catch { el.requestPointerLock(); }
-  };
-  el.addEventListener('click', request);
-  document.querySelector('#lockHint .enterBtn').addEventListener('click', request);
+      await el.requestPointerLock({unadjustedMovement:true});
+    } catch {
+      try { await el.requestPointerLock(); }
+      catch { allowFreeLook(); }
+    }
+  }
+  function resume(){
+    if(!G.paused) return;
+    G.paused = false;
+    last = performance.now();
+    showLockHint(false);
+    request();
+  }
+  G.hooks.requestLock = request;
+  G.hooks.pause = pause;
+  el.addEventListener('click', ()=>{ if(!G.freeLook) request(); });
+  document.addEventListener('pointerlockerror', allowFreeLook);
+  document.querySelector('#lockHint .enterBtn').addEventListener('click', resume);
   document.addEventListener('pointerlockchange', ()=>{
     G.locked = document.pointerLockElement === el;
-    if(started && !G.locked && !G.buyOpen && !G.menuOpen && G.match?.phase!=='over'){
-      showLockHint(true);
-    } else showLockHint(false);
+    if(G.locked) G.freeLook = false;
+    if(!G.locked && !G.buyOpen && !G.menuOpen) pause();
+    if(G.locked && (G.paused || G.buyOpen || G.menuOpen)) document.exitPointerLock?.();
   });
+  window.addEventListener('keydown', e=>{
+    if(!e.defaultPrevented && !e.repeat && e.code==='KeyP'){
+      if(G.paused) resume(); else pause();
+    }
+  });
+  window.addEventListener('blur', pause);
+  document.addEventListener('visibilitychange', ()=>{ if(document.hidden) pause(); });
 }
 
-let last = performance.now(), frameNo = 0, timeOffset = 0;
+let last = performance.now(), frameNo = 0;
 function stepFrame(dt){
+  if(!started || G.paused || G.match.phase==='over') return;
   G.dt=dt;
-  frameNo++;
-  if((frameNo&1)===0)G.renderer.shadowMap.needsUpdate=true;
-  if(started){
-    updateGame(dt);
-    if(G.player)updatePlayer(dt);else if(G.observer)updateObserver(dt);
-    updateBots(dt);updateProjectiles(dt);updateDeployables(dt);tickHealAndZones(dt);
-    updateFX(dt);pulseBarriers();updateHUD();
+  G.now+=dt;
+  if((++frameNo&1)===0)G.renderer.shadowMap.needsUpdate=true;
+  updateGame(dt);
+  if(G.player)updatePlayer(dt);else if(G.observer)updateObserver(dt);
+  updateBots(dt);
+  if(G.match.phase==='live' || G.match.phase==='planted'){
+    updateProjectiles(dt);
+    updateDeployables(dt);
+    tickHealAndZones(dt);
   }
+  updateFX(dt);pulseBarriers();updateHUD();
 }
 
 function loop(){
   requestAnimationFrame(loop);
   const nowMs = performance.now();
-  let dt = (nowMs - last)/1000;
+  const dt = Math.min((nowMs-last)/1000,.25);
   last = nowMs;
-  dt = Math.min(dt, .04);
-  G.now = nowMs/1000 + timeOffset;
-  stepFrame(dt);
+  if(!started || G.paused || G.match.phase==='over') return;
+  // 低帧率时分步推进，让移动、拆包和倒计时使用同一时钟。
+  const steps = Math.ceil(dt/.04);
+  for(let i=0;i<steps;i++) stepFrame(dt/steps);
   G.renderer.render(G.scene, G.camera);
 }
 
 window.advanceTime = ms => {
-  const steps=Math.max(1,Math.round(ms/(1000/60)));
-  timeOffset += steps/60;
-  for(let i=0;i<steps;i++){G.now+=1/60;stepFrame(1/60);}
+  if(!Number.isFinite(ms) || ms<=0 || G.paused) return;
+  const steps=Math.ceil(ms*60/1000);
+  for(let i=0;i<steps;i++) stepFrame(ms/1000/steps);
   G.renderer?.render(G.scene,G.camera);
+  last = performance.now();
 };
 
 window.render_game_to_text = () => {
   const player=G.player;
+  const spike=G.match?.spike;
+  const spikePos=spike?.carrier?.pos || spike?.pos;
   const payload={
     coordinateSystem:'x east-west, y up, z north-south; positions are world meters',
     mode:G.match?.phase||'agent-select',map:G.map?.id||null,
+    paused:G.paused,buyOpen:G.buyOpen,menuOpen:G.menuOpen,locked:G.locked,freeLook:G.freeLook,
+    remaining:Math.max(0,+((G.match?.tPhase||0)-G.now).toFixed(2)),
+    observer:G.observerTarget?{id:G.observerTarget.id,firstPerson:!!G.spectatingEnt}:null,
     score:G.match?.score||null,round:G.match?.round||0,time:G.now,
-    spike:G.match?.spike?{state:G.match.spike.state,site:G.match.spike.site,
-      x:+G.match.spike.pos.x.toFixed(1),y:+G.match.spike.pos.y.toFixed(1),z:+G.match.spike.pos.z.toFixed(1),
-      timeLeft:Math.max(0,+((G.match.spike.explodeAt||0)-G.now).toFixed(1))}:null,
-    player:player?{agent:player.agent,alive:player.alive,hp:Math.round(player.hp),armor:player.armor,
+    spike:spike?{state:spike.state,site:spike.site,
+      carrier:spike.carrier?.id||null,actor:spike.actor?.id||null,
+      plant:spike.prog,defuse:spike.defProg,
+      x:+spikePos.x.toFixed(1),y:+spikePos.y.toFixed(1),z:+spikePos.z.toFixed(1),
+      timeLeft:G.match.phase==='planted'?Math.max(0,+(spike.explodeAt-G.now).toFixed(1)):0}:null,
+    player:player?{id:player.id,channel:player.channel,money:player.money,slot:player.slot,
+      weapon:player.weapons[player.slot]?.id,ammo:player.weapons[player.slot]?.ammo,
+      reserve:player.weapons[player.slot]?.reserve,agent:player.agent,alive:player.alive,hp:Math.round(player.hp),armor:player.armor,
       position:{x:+player.pos.x.toFixed(2),y:+player.pos.y.toFixed(2),z:+player.pos.z.toFixed(2)},
       velocity:{x:+player.vel.x.toFixed(2),y:+player.vel.y.toFixed(2),z:+player.vel.z.toFixed(2)},
       abilities:Object.fromEntries(Object.entries(player.ab).map(([key,value])=>[key,{name:value.def.name,charges:value.n,cooldown:key==='e'?Math.max(0,+(player.abCd.e-G.now).toFixed(2)):0}])),
@@ -187,10 +230,10 @@ function boot(){
     renderMinimapStatic();
     warmUpFX();
     startMatch(agentKey, observer);
-    if(!observer) buildViewModel();
+    last = performance.now();
     started = true;
     if(!observer) setBuyOpen(true);
-    if(observer) G.hooks.hudMsg?.('空格 切换观战目标 · V 切换第一/第三人称');
+    if(observer) G.hooks.hudMsg?.('空格 切换目标 · V 切换视角 · P 暂停');
   });
 
   loop();

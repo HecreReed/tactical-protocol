@@ -1,7 +1,7 @@
 import * as THREE from "three";
-import { G } from "./state.js?v=30";
-import { V3, rayAABB, dist2d } from "./utils.js?v=30";
-import { MAPS as NEW_MAPS, WORLD } from "./mapData.js?v=30";
+import { G } from "./state.js?v=31";
+import { V3, rayAABB, dist2d } from "./utils.js?v=31";
+import { MAPS as NEW_MAPS, WORLD } from "./mapData.js?v=31";
 const HALF = WORLD/2;
 // 每图主题：mountain 山地起伏 / city 城市天际 / temple 庙宇屋脊 / harbor 港口集装箱
 const MAP_THEMES = { chongqing:'mountain', liexia:'mountain', xuefeng:'mountain',
@@ -1519,6 +1519,17 @@ export function colQuery(minx, minz, maxx, maxz){
     for(const b of arr){ if(b.__q===_qStamp) continue; b.__q=_qStamp; _qOut.push(b); }
   }
   return _qOut;
+}
+
+// 掉落物落在脚下最近的静态表面，保留桥下与桥上的高度差。
+export function dropPosition(pos){
+  const p = pos.clone();
+  p.y = 0;
+  for(const b of colQuery(pos.x,pos.z,pos.x,pos.z)){
+    if(pos.x < b.min.x || pos.x > b.max.x || pos.z < b.min.z || pos.z > b.max.z) continue;
+    if(b.max.y <= pos.y + .05) p.y = Math.max(p.y, b.max.y);
+  }
+  return p;
 }
 
 // 把目标点吸附到与请求高度最接近的导航节点楼层。

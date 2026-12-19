@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { G } from './state.js?v=30';
-import { V3 } from './utils.js?v=30';
-import { sfx } from './audio.js?v=30';
+import { G } from './state.js?v=31';
+import { V3 } from './utils.js?v=31';
+import { sfx } from './audio.js?v=31';
+import { dropPosition } from './map.js?v=31';
 import { registerUtility } from './abilityRuntime.js';
 
 const pools = { tracers:[], flashes:[] };
@@ -204,11 +205,12 @@ export function spawnDrop(weapon, pos){
     new THREE.MeshBasicMaterial({color:0xf5c56b, transparent:true, opacity:.9}));
   glow.position.set(0,.06,-.15);
   g.add(body, mag, glow);
-  g.position.set(pos.x, .12, pos.z);
+  const floor = dropPosition(pos);
+  g.position.copy(floor).y += .12;
   g.rotation.y = Math.random()*Math.PI*2;
   g.rotation.z = .12;
   scene.add(g);
-  const d = { w: weapon, pos: V3(pos.x, pos.y||0, pos.z), mesh: g };
+  const d = { w: weapon, pos: floor, mesh: g };
   G.drops.push(d);
   return d;
 }

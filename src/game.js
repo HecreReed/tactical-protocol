@@ -1,19 +1,17 @@
 import * as THREE from 'three';
-import { G } from './state.js?v=30';
-import { V3, dist2d, rand, pick, clamp } from './utils.js?v=30';
-import { ECONOMY, AGENT_LIST, AGENTS, WIDE, L_ARMOR_COST, L_ARMOR_HP, H_ARMOR_COST, H_ARMOR_HP } from './config.js?v=30';
-import { makeEnt, makeWeapon, buildBody, resetBody, applyDamage } from './combat.js?v=30';
-import { initAbilities, roundRefill } from './abilities.js?v=30';
-import { initBotAI, resetBotRound } from './bots.js?v=30';
-import { inSite } from './map.js?v=30';
-import { clearRoundFX, explosionFX, addMesh, removeMesh, addBarriers, removeBarriers, removeDrop, spawnDrop } from './effects.js?v=30';
-import { buildViewModel, switchSlot } from './player.js?v=30';
-import { sfx } from './audio.js?v=30';
+import { G } from './state.js?v=31';
+import { V3, dist2d, rand, pick, clamp } from './utils.js?v=31';
+import { ECONOMY, AGENT_LIST, AGENTS, WIDE, L_ARMOR_COST, L_ARMOR_HP, H_ARMOR_COST, H_ARMOR_HP } from './config.js?v=31';
+import { makeEnt, makeWeapon, buildBody, resetBody } from './combat.js?v=31';
+import { initAbilities, roundRefill } from './abilities.js?v=31';
+import { initBotAI, resetBotRound } from './bots.js?v=31';
+import { advanceAction, stopAction, PLANT_SECONDS, DEFUSE_SECONDS } from './objective.js';
+import { inSite, atNavGoal, dropPosition } from './map.js?v=31';
+import { clearRoundFX, explosionFX, addMesh, addBarriers, removeBarriers, removeDrop, spawnDrop } from './effects.js?v=31';
+import { buildViewModel, switchSlot } from './player.js?v=31';
+import { sfx } from './audio.js?v=31';
 
-const BOT_NAMES_ALLY = [];
-const BOT_NAMES_ENEMY = [];
-
-let spikeMesh = null, nextBeep = 0, pickupGate = 0;
+let spikeMesh = null, nextBeep = 0;
 
 function shuffle(a){ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
 
@@ -114,14 +112,6 @@ export function startRound(){
   m.executeT = 0; m.execSite = null;
   m.contact.ally.t = -99; m.contact.enemy.t = -99;
   clearRoundFX();
-  G.projectiles.length = 0;
-  G.abilityEvents.length = 0;
-  G.utilities.items.length = 0;
-  G.utilities.nextId = 1;
-  G.controlMode = null;
-  if(G.smokeMode?.ring) G.scene.remove(G.smokeMode.ring);
-  G.smokeMode = null;
-  G.castMode = null;
   addBarriers();
 
   // spike reset
@@ -133,9 +123,13 @@ export function startRound(){
 
   for(const e of G.ents){
     const side = sideOf(e);
-    const sp = side==='atk' ? atkSpawns.shift() : defSpawns.shift();
+    const spawns = side==='atk' ? atkSpawns : defSpawns;
+    // 中路出生点朝向出口，避免玩家开局紧贴侧墙。
+    const index = e.isPlayer ? spawns.findIndex(s=>s.pos.x===0) : 0;
+    const sp = spawns.splice(Math.max(0,index),1)[0];
     e.pos.copy(sp.pos); e.vel.set(0,0,0);
     e.yaw = sp.yaw; e.pitch = 0;
+    e.grounded = true; e.ads = false; e._zoneDmg = 0; e.speedMul = 1;
     e.crouch = false; e.channel = null; e.scopeToggle = false;
     e.slowUntil = 0; e.stimUntil = 0; e.healQueue = 0; e.dashUntil = 0;
     if(!e.alive){
@@ -169,7 +163,7 @@ export function startRound(){
   sfx.roundStart();
   G.hooks.banner?.(`回合 ${m.round}`, m.allySide==='atk'?'进攻方 — 安放 Spike':'防守方 — 守住点位', 2.2);
   G.hooks.refreshBuy?.();
-  G.hooks.hudMsg?.('购买阶段 — 按 B 打开商店');
+  if(G.player) G.hooks.hudMsg?.('B 购买 · Enter 提前开局 · P 暂停');
 }
 
 function botBuy(e){
@@ -177,7 +171,7 @@ function botBuy(e){
   // 经济局判断（像人一样存钱）：没好枪且钱不够全购 → 大概率 eco 憋下一局
   const goodPrimary = e.weapons.primary && e.weapons.primary.def.cost >= 2000;
   if(!goodPrimary && m.round > 1 && e.money < 2300 && Math.random() < .75){
-    if(e.money >= 800 && Math.random() < .4){
+    if(e.money >= 800 && e.armor<L_ARMOR_HP && Math.random() < .4){
       e.money -= 400; e.armor = e.armorMax = Math.max(e.armor, 25);
     }
     return;
@@ -192,7 +186,7 @@ function botBuy(e){
   };
   const armor = (heavy)=>{
     const cost = heavy?H_ARMOR_COST:L_ARMOR_COST;
-    if(e.money>=cost){ e.money-=cost; e.armor = e.armorMax = heavy?H_ARMOR_HP:L_ARMOR_HP; }
+    if(e.money>=cost && e.armor<(heavy?H_ARMOR_HP:L_ARMOR_HP)){ e.money-=cost; e.armor = e.armorMax = heavy?H_ARMOR_HP:L_ARMOR_HP; }
   };
   const hasPrimary = !!e.weapons.primary;
   if(!hasPrimary || e.weapons.primary.def.cost < 2000){
@@ -202,7 +196,7 @@ function botBuy(e){
     else if(e.money >= 1400 && Math.random()<.5){ buy(pick(['stinger','marshal','bucky'])); armor(false); }
     else if(e.money >= 800 && G.match.round===1){ if(Math.random()<.5) buy(pick(['ghost','frenzy'])); else armor(false); }
   } else {
-    if(e.armor < e.armorMax/2 && e.money >= H_ARMOR_COST) armor(true);
+    if(e.armor < H_ARMOR_HP/2 && e.money >= H_ARMOR_COST) armor(true);
   }
   // 补技能弹药（保留 400 底金）
   for(const k of ['c','q']){
@@ -245,14 +239,21 @@ function onNoise(pos, ent){
 
 function onDeath(victim, killer){
   const m = G.match;
+  if(victim.isPlayer){
+    G.hooks.interactTip?.(null);
+    G.controlMode = null;
+    G.castMode = null;
+    if(G.smokeMode?.ring) G.scene.remove(G.smokeMode.ring);
+    G.smokeMode = null;
+  }
   // drop spike
   if(m.spike.state==='carried' && m.spike.carrier===victim){
     m.spike.state = 'dropped';
-    m.spike.pos.copy(victim.pos);
+    m.spike.pos.copy(dropPosition(victim.pos));
     m.spike.carrier = null;
     m.spike.claimer = null;
     spikeMesh.visible = true;
-    spikeMesh.position.copy(victim.pos).y = 0;
+    spikeMesh.position.copy(m.spike.pos);
     if(victim.isPlayer) G.hooks.hudMsg?.('你掉落了 Spike！');
   }
   // 补枪联动：附近队友获知击杀者位置
@@ -288,25 +289,27 @@ function checkElimination(){
 // ---------- spike ----------
 function pickSpike(ent){
   const m = G.match;
-  if(m.spike.state!=='dropped') return;
+  if(m.phase!=='live' || m.spike.state!=='dropped' || !ent.alive || ent.channel ||
+    sideOf(ent)!=='atk' || !atNavGoal(ent.pos,m.spike.pos,1.4)) return;
   m.spike.state = 'carried';
   m.spike.carrier = ent;
   spikeMesh.visible = false;
   if(ent.isPlayer) G.hooks.hudMsg?.('你拾取了 Spike');
 }
 
+function tickAction(ent, action, dt){
+  const sp = G.match.spike;
+  const key = action==='plant' ? 'prog' : 'defProg';
+  const before = sp[key];
+  const done = advanceAction(sp,ent,action,dt);
+  if(Math.floor(sp[key]*4) > Math.floor(before*4)) sfx.plantTick();
+  return done;
+}
+
 function plantTick(ent, dt){
   const m = G.match;
-  if(m.phase!=='live' || m.spike.carrier!==ent) return;
-  if(!inSite(ent.pos) || !ent.grounded) { ent.channel=null; return; }
-  ent.channel = 'plant';
-  if(m.spike.actor !== ent){ m.spike.actor = ent; m.spike.prog = 0; }
-  m.spike.prog += dt;
-  if(Math.floor(m.spike.prog*4)!==Math.floor((m.spike.prog-dt)*4)) sfx.plantTick();
-  if(m.spike.prog >= 4){
-    ent.channel = null;
-    plantSpike(ent);
-  }
+  if(m.phase!=='live' || m.spike.carrier!==ent || !inSite(ent.pos)) return stopChannel(ent);
+  if(tickAction(ent,'plant',dt)) plantSpike(ent);
 }
 
 function plantSpike(ent){
@@ -332,15 +335,10 @@ function plantSpike(ent){
 
 function defuseTick(ent, dt){
   const m = G.match;
-  if(m.phase!=='planted') return;
-  if(Math.hypot(ent.pos.x-m.spike.pos.x, ent.pos.y-m.spike.pos.y, ent.pos.z-m.spike.pos.z) > 2.2){ ent.channel=null; return; }
-  ent.channel = 'defuse';
-  if(m.spike.actor !== ent && m.spike.actor){ /* someone else was defusing */ }
-  m.spike.actor = ent;
-  m.spike.defProg += dt;
-  if(Math.floor(m.spike.defProg*4)!==Math.floor((m.spike.defProg-dt)*4)) sfx.plantTick();
-  if(m.spike.defProg >= 7){
-    ent.channel = null;
+  if(m.phase!=='planted' || sideOf(ent)!=='def' || !atNavGoal(ent.pos,m.spike.pos,2.2)) return stopChannel(ent);
+  if(tickAction(ent,'defuse',dt)){
+    m.spike.state = 'defused';
+    spikeMesh.visible = false;
     ent.ult = Math.min(9, ent.ult+1);
     sfx.defused();
     endRound('def', 'Spike 已拆除');
@@ -348,19 +346,17 @@ function defuseTick(ent, dt){
 }
 
 export function stopChannel(ent){
-  const m = G.match;
-  if(ent.channel==='plant'){ m.spike.prog = 0; m.spike.actor = null; }
-  if(ent.channel==='defuse'){
-    // half-defuse checkpoint
-    m.spike.defProg = m.spike.defProg >= 3.5 ? 3.5 : 0;
-    m.spike.actor = null;
-  }
-  ent.channel = null;
+  stopAction(G.match.spike,ent);
+  if(ent.isPlayer) G.hooks.interactTip?.(null);
 }
 
 // player interact (F)
 function playerInteract(p, dt){
   const m = G.match;
+  if(p.channel==='downed' || G.castMode || G.smokeMode || G.buyOpen || G.menuOpen){
+    stopChannel(p);
+    return;
+  }
   const holding = !!G.keys['KeyF'];
   const side = sideOf(p);
   let tip = null;
@@ -368,43 +364,44 @@ function playerInteract(p, dt){
   if(side==='atk' && m.spike.carrier===p && m.phase==='live'){
     if(inSite(p.pos)){
       tip = '按住 [F] 安放 Spike';
-      if(holding){ plantTick(p, dt); }
+      if(holding){ plantTick(p, dt); if(m.phase!=='live') tip=null; }
       else if(p.channel==='plant') stopChannel(p);
     } else if(p.channel==='plant') stopChannel(p);
-  } else if(side==='def' && m.phase==='planted' && dist2d(p.pos, m.spike.pos) < 2.2){
-    tip = '按住 [F] 拆除 Spike';
-    if(holding){ defuseTick(p, dt); }
+  } else if(side==='def' && m.phase==='planted' && atNavGoal(p.pos, m.spike.pos, 2.2)){
+    const busy = m.spike.actor && m.spike.actor !== p;
+    tip = busy ? '队友正在拆除 Spike' : m.spike.defProg>=DEFUSE_SECONDS/2 ? '按住 [F] 继续拆除 · 已过半' : '按住 [F] 拆除 Spike';
+    if(holding && !busy){ defuseTick(p, dt); }
     else if(p.channel==='defuse') stopChannel(p);
   } else if(p.channel) stopChannel(p);
 
   // auto pickup dropped spike
-  if(side==='atk' && m.spike.state==='dropped' && dist2d(p.pos, m.spike.pos) < 1.4) pickSpike(p);
+  if(m.spike.state==='dropped') pickSpike(p);
 
   // 拾取掉落武器（复刻无畏契约：走近按 F 换枪）
   if(!tip && !p.channel && (m.phase==='live'||m.phase==='planted'||m.phase==='buy')){
     let nd = null, dd = 1.8;
     for(const d of G.drops){
-      const dist = dist2d(p.pos, d.pos);
-      if(dist < dd && Math.abs(p.pos.y - d.pos.y) < 1.6){ dd = dist; nd = d; }
+      const dist = p.pos.distanceTo(d.pos);
+      if(dist < dd && atNavGoal(p.pos,d.pos,1.8)){ dd = dist; nd = d; }
     }
     if(nd){
       tip = `按 [F] 拾取 ${nd.w.def.name}（${nd.w.ammo}/${nd.w.reserve}）`;
-      if(holding && G.now > pickupGate){
-        pickupGate = G.now + .6;
+      if(G.pickupPressed){
         const slot = nd.w.def.cat==='pistol' ? 'secondary' : 'primary';
         const old = p.weapons[slot];
         if(old && old.def.cost > 0 && old.id !== 'classic') spawnDrop(old, p.pos.clone());
         p.weapons[slot] = nd.w;
         removeDrop(nd);
-        p.slot = slot;
-        buildViewModel();
+        if(p.slot===slot) buildViewModel();
+        else switchSlot(p, slot);
         sfx.buy();
         G.hooks.hudMsg?.(`拾取了 ${nd.w.def.name}`);
       }
     }
   }
 
-  G.hooks.interactTip?.(tip, p.channel, p.channel==='plant' ? m.spike.prog/4 : m.spike.defProg/7);
+  if(m.phase==='end') tip = null;
+  G.hooks.interactTip?.(tip, p.channel, p.channel==='plant' ? m.spike.prog/PLANT_SECONDS : m.spike.defProg/DEFUSE_SECONDS);
 }
 
 // ---------- round end / economy ----------
@@ -413,7 +410,9 @@ function endRound(winnerSide, reason){
   if(m.phase==='end' || m.phase==='over') return;
   m.phase = 'end';
   m.tPhase = G.now + 5;
-  for(const e of G.ents){ if(e.channel) e.channel = null; }
+  if(m.spike.actor) stopChannel(m.spike.actor);
+  G.controlMode = null;
+  G.hooks.interactTip?.(null);
 
   const winnerTeam = m.allySide===winnerSide ? 'ally' : 'enemy';
   m.score[winnerTeam]++;
@@ -446,12 +445,12 @@ export function updateGame(dt){
       spikeMesh.core.material.color.setHex(spikeMesh.core.material.color.getHex()===0xff4655?0xffd040:0xff4655);
     }
     if(remain <= 0){
-      // explode
+      m.spike.state = 'exploded';
       explosionFX(m.spike.pos);
       sfx.explosion(G.player? dist2d(m.spike.pos, G.player.pos):0);
       for(const e of G.ents){
-        if(e.alive && dist2d(e.pos, m.spike.pos) < 12) { e.hp = 0; e.alive = false; e.deaths++;
-          if(e.mesh){ e.mesh.rotation.x = -Math.PI/2; e.mesh.position.y=.25; }
+        if(e.alive && e.pos.distanceTo(m.spike.pos) < 12) { e.hp = 0; e.alive = false; e.deaths++;
+          if(e.mesh){ e.mesh.rotation.x = -Math.PI/2; e.mesh.position.y=e.pos.y+.25; }
           if(e.isPlayer) G.hooks.damaged?.(null);
         }
       }
@@ -524,24 +523,33 @@ export function updateGame(dt){
   }
 }
 
+export function weaponRefund(id){
+  const slot = WIDE(id)?.cat==='pistol' ? 'secondary' : 'primary';
+  const old = G.player?.weapons[slot];
+  return old && old.boughtRound===G.match?.round ? old.def.cost : 0;
+}
+
+export function armorRefund(){
+  const ap = G.player?.armorPurchase;
+  return ap && ap.round===G.match?.round ? ap.spent : 0;
+}
+
 // buying API used by HUD
 export function tryBuyWeapon(id){
   const p = G.player, m = G.match;
   if(!p || m.phase!=='buy') return false;
   const def = WIDE(id);
-  if(!def) { sfx.deny(); return false; }
+  if(!def || def.cat==='melee') { sfx.deny(); return false; }
   const slot = def.cat==='pistol' ? 'secondary' : 'primary';
   if(p.weapons[slot]?.id === id) { sfx.deny(); return false; }
   // 同回合已购武器被替换时先全额退款（复刻无畏契约，防误购亏钱）
-  const old = p.weapons[slot];
-  const refund = (old && old.boughtRound === m.round && old.def.cost > 0) ? old.def.cost : 0;
+  const refund = weaponRefund(id);
   if(p.money + refund < def.cost) { sfx.deny(); return false; }
   p.money = Math.min(ECONOMY.max, p.money + refund) - def.cost;
   p.weapons[slot] = makeWeapon(id);
   p.weapons[slot].boughtRound = m.round;
-  switchSlot(p, slot);
-  p.slot = slot;
-  buildViewModel();
+  if(p.slot===slot) buildViewModel();
+  else switchSlot(p, slot);
   sfx.buy();
   return true;
 }
@@ -570,12 +578,13 @@ export function tryBuyArmor(heavy){
   if(!p || m.phase!=='buy') return false;
   const cost = heavy?H_ARMOR_COST:L_ARMOR_COST;
   const hp = heavy?H_ARMOR_HP:L_ARMOR_HP;
-  if(p.money < cost || (p.armor >= hp)) { sfx.deny(); return false; }
+  const refund = armorRefund();
+  if(p.money + refund < cost || p.armor >= hp) { sfx.deny(); return false; }
   if(!p.armorPurchase || p.armorPurchase.round !== m.round){
     p.armorPurchase = { round: m.round, spent: 0, prevArmor: p.armor, prevMax: p.armorMax };
   }
-  p.armorPurchase.spent += cost;
-  p.money -= cost;
+  p.armorPurchase.spent = cost;
+  p.money += refund - cost;
   p.armor = p.armorMax = hp;
   sfx.buy();
   return true;

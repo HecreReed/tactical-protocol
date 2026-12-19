@@ -33,7 +33,7 @@ export const G = {
     diff: 0.8,
     skin: 'default',
   }, saved),
-  locked: false,
+  locked: false, freeLook: false, paused: false, pickupPressed: false,
   buyOpen: false,
   menuOpen: false,
   spectatingEnt: null,

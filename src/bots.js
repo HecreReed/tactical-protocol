@@ -1,16 +1,16 @@
-import { G } from './state.js?v=30';
-import { V3, dist2d, yawTo, pitchTo, angDiff, clamp, rand, pick, gauss, deg, dirFromYawPitch } from './utils.js?v=30';
-import { curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyePos, losBlocked, updateBodyPose, rayWalls } from './combat.js?v=30';
-import { findPath, inSite, nearestWp, pathClear, snapToNav, navDistance, atNavGoal } from './map.js?v=30';
-import { useAbility, botCast } from './abilities.js?v=30';
-import { removeDrop } from './effects.js?v=30';
-import { sfx } from './audio.js?v=30';
-import { AGENTS } from './config.js?v=30';
+import { G } from './state.js?v=31';
+import { V3, dist2d, yawTo, pitchTo, angDiff, clamp, rand, pick, gauss, deg, dirFromYawPitch } from './utils.js?v=31';
+import { curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyePos, losBlocked, updateBodyPose, rayWalls } from './combat.js?v=31';
+import { findPath, inSite, nearestWp, pathClear, snapToNav, navDistance, atNavGoal } from './map.js?v=31';
+import { useAbility, botCast } from './abilities.js?v=31';
+import { removeDrop } from './effects.js?v=31';
+import { sfx } from './audio.js?v=31';
+import { AGENTS } from './config.js?v=31';
 import {
   assignTeamRole, updateContactMemory, scoreTarget, isReloadSafe,
   tradeSpacing, shouldGroupForRetake, scoreCover, reserveApproachLane,
   chooseUtilityIntent,
-} from './botTactics.js?v=30';
+} from './botTactics.js?v=31';
 
 const THINK_DT = .12;
 
@@ -48,6 +48,9 @@ export function resetBotRound(ent){
   a.lane = null; a.contactMemory = null; a.pendingContact = null;
   a.disengageUntil = 0; a.coverGoal = null;
   a.pathPending = null;
+  a.assaultRole = null; a.escape = null;
+  a.lastPos.copy(ent.pos); a.lastGoalDist = undefined;
+  a.backUntil = 0; a.wdKick = 0;
   a.planStartAt = G.now + rand(.1, .9);
   a.anchor = ent.pos.clone();
   a.wander = null; a.wanderT = 0; a.wanderYaw = ent.yaw;
@@ -980,13 +983,45 @@ function separateBots(){
   }
 }
 
+// 直退可能撞上墙角。短时保持有空间的退路，避免每帧转回死角。
+function escapeZone(bot,zone){
+  const a = bot.ai;
+  if(a.escape?.zone!==zone || G.now>=a.escape.until){
+    const origin = bot.pos.clone();
+    origin.y += .65;
+    let best = -Infinity;
+    const away = Math.atan2(bot.pos.z-zone.pos.z,bot.pos.x-zone.pos.x);
+    for(let i=0;i<16;i++){
+      const angle = away + i*Math.PI/8;
+      const dir = V3(Math.cos(angle),0,Math.sin(angle));
+      const clear = Math.max(0,rayWalls(origin,dir,3.5)-.55);
+      const score = clear * (1 + .75*Math.cos(angle-away));
+      if(score>best){
+        best = score;
+        a.escape = {zone,dir,until:G.now+.35};
+      }
+    }
+  }
+  bot.walking = bot.crouch = false;
+  const speed = moveSpeed(bot);
+  bot.vel.x = a.escape.dir.x*speed;
+  bot.vel.z = a.escape.dir.z*speed;
+}
+
 // ---------- 主循环 ----------
 export function updateBots(dt){
   const m = G.match;
-  if(!m || m.phase==='select' || m.phase==='over') return;
+  if(!m || m.phase==='select' || m.phase==='over' || m.phase==='end') return;
   pathBudget = 2;
   for(const bot of G.ents){
     if(bot.isPlayer || !bot.alive){ if(!bot.isPlayer) updateBodyPose(bot); continue; }
+    if(m.phase==='end') break;
+    if(bot.channel==='downed'){
+      bot.vel.x = bot.vel.z = 0;
+      moveEntity(bot,dt);
+      updateBodyPose(bot);
+      continue;
+    }
     const a = bot.ai;
     if(a.pathPending && pathBudget>0) setPath(bot,a.pathPending);
     if(m.phase==='buy'){
@@ -1025,20 +1060,17 @@ export function updateBots(dt){
     }
 
     // 技能区躲避：优先级最高
-    const dz = G.zones.find(z=> z.dps>0 &&
-      !(z.owner && z.owner.team===bot.team && z.owner!==bot) &&
-      dist2d(bot.pos, z.pos) < z.r + .6);
+    const dz = G.zones.find(z=>z.dps>0 && z.owner?.team!==bot.team &&
+      dist2d(bot.pos,z.pos)<z.r+.6 && bot.pos.y<=3);
     if(dz){
       if(bot.channel) G.hooks.stopChannel?.(bot);
-      const dx = bot.pos.x - dz.pos.x, dzz = bot.pos.z - dz.pos.z;
-      const l = Math.hypot(dx,dzz)||1;
-      const spd = moveSpeed(bot);
-      bot.vel.x = dx/l*spd; bot.vel.z = dzz/l*spd;
+      escapeZone(bot,dz);
       moveEntity(bot, dt);
       updateBodyPose(bot);
       continue;
     }
 
+    a.escape = null;
     weaponUpkeep(bot);
 
     a.nextThink -= dt;
@@ -1047,6 +1079,11 @@ export function updateBots(dt){
       think(bot);
     }
 
+    if(bot.channel && (a.state!==bot.channel || a.target?.alive ||
+        (bot.channel==='plant' && (!inSite(bot.pos) || m.spike.carrier!==bot)) ||
+        (bot.channel==='defuse' && !atNavGoal(bot.pos,m.spike.pos,2.2)))){
+      G.hooks.stopChannel?.(bot);
+    }
     if(a.target && a.target.alive) combatUpdate(bot, dt);
     else { bot.crouch = false; navUpdate(bot, dt); }
 
@@ -1342,8 +1379,7 @@ function thinkDefend(bot){
   }
 
   if(sp.state==='planted'){
-    const defenders = G.ents.filter(e=>e.alive && sideOf(e)==='def' && !e.isPlayer);
-    const d3 = navDistance(bot.pos, sp.pos, 1);
+    const defenders = G.ents.filter(e=>e.alive && sideOf(e)==='def' && !e.isPlayer && e.channel!=='downed');
     const nearby = defenders.filter(e=>e!==bot && navDistance(e.pos,bot.pos)<12).length;
     const timeLeft = Math.max(0,sp.explodeAt-G.now);
     if(!shouldGroupForRetake({aliveDefenders:defenders.length,nearbyDefenders:nearby,spikeTimeLeft:timeLeft})){
@@ -1353,8 +1389,8 @@ function thinkDefend(bot){
     }
     // 只有在安全（无可见敌、近期未受伤）时才拆包
     const safe = !a.target && G.now - bot.lastDamaged > 1.5;
-    const defuser = defenders.reduce((best,e)=>navDistance(e.pos,sp.pos)<navDistance(best.pos,sp.pos)?e:best,defenders[0]);
-    if(defuser===bot && d3 < 2.2 && safe){
+    const defuser = sp.actor || defenders.reduce((best,e)=>navDistance(e.pos,sp.pos)<navDistance(best.pos,sp.pos)?e:best,defenders[0]);
+    if(defuser===bot && atNavGoal(bot.pos,sp.pos,2.2) && safe){
       a.state='defuse'; bot.vel.x=0; bot.vel.z=0;
       return;
     }
@@ -1550,7 +1586,7 @@ function navUpdate(bot, dt){
   if(!bot.weapons.primary && G.drops.length && !a.target){
     for(const d of G.drops){
       if(d.w.def.cat==='pistol') continue;
-      if(dist2d(bot.pos, d.pos) < 1.4 && Math.abs(bot.pos.y - d.pos.y) < 1.6){ botPickupDrop(bot, d); break; }
+      if(atNavGoal(bot.pos,d.pos,1.4)){ botPickupDrop(bot, d); break; }
     }
   }
 }
