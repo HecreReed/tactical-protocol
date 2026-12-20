@@ -1,9 +1,11 @@
+import {buildZX} from './zxScenery.js';
 import { landmarks } from './landmarks.js';
 import { buildChongqing } from './skyline.js';
 import * as T from 'three';
 
 // 同一主题共用结构件，按地图选择墙面、梁柱、屋顶、强调色和铺装。
 const palettes={
+  zx:['mall',0x677493,0x30375a,0x24264b,0xff8851,'tile'],
   chongqing:['city',0x677493,0x30375a,0x24264b,0xff8851,'asphalt'],
   meridian: ['city',0xbed0d5,0x274258,0x305271,0x37eac9,'stone'],
   orchid:   ['court',0xf0ddba,0xa74034,0x234757,0xffbd4a,'tile'],
@@ -126,6 +128,7 @@ export function buildScenery(scene,md,walls,size,steps,maps){
   let seed=[...md.id].reduce((n,c)=>n*31+c.charCodeAt(0),1)>>>0;
   const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
   sky(scene,md,rnd);
+  if(md.id==='zx')return buildZX(scene,md,steps,rnd);
   const cube=new T.BoxGeometry(), batches=new Map();
   const solid=new T.MeshStandardMaterial({roughness:.85});
   const lit=new T.MeshBasicMaterial({toneMapped:false});

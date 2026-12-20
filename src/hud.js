@@ -1,10 +1,11 @@
+import {floorPlan,previewFloors} from './floorPlan.js';
 import {resetTraining,trainAs,trainWeapon} from './training.js';
 import {standings} from './matchStats.js';
 import {canClovePostDeathCast} from './agentMechanics.js';
 import { commandSource, orders } from './radio.js';
 import { G, saveSettings } from './state.js';
 import { reloadSeconds,WEAPONS, AGENTS, SKINS, DIFFICULTIES, L_ARMOR_COST, H_ARMOR_COST } from './config.js';
-import { MAPS, bridgeAt,tacticalPoint,groundAt, inAnyOpen, snapToNav, WORLD } from './map.js';
+import { MAPS, levelAt,bridgeAt,tacticalPoint, inAnyOpen, snapToNav, WORLD } from './map.js';
 import { playerView } from "./player.js";
 import { yawTo, fmtTime, clamp, dist2d, V3 } from './utils.js';
 import { curWeapon, eyePos, losBlocked } from './combat.js';
@@ -19,6 +20,12 @@ import { sfx, setVolume } from './audio.js';
 const $ = id => document.getElementById(id);
 let els = {};
 let mmStatic = null;
+const mapSpan=()=>G.map.data.levels?96:WORLD;
+function drawFloor(g,level,size){
+  g.fillStyle='#0c141c';g.fillRect(0,0,size,size);
+  g.save();g.translate(size/2,size/2);g.scale(size/mapSpan(),size/mapSpan());
+  floorPlan(g,G.map.data,level);g.restore();
+}
 let visCache = { t: 0, list: [] };
 
 export function initHUD(){
@@ -66,7 +73,9 @@ export function initHUD(){
   G.hooks.matchOver = matchOver;
   G.hooks.openSmokeMap = openSmokeMap;
 
-  for(const btn of $('floorSwitch').children)btn.onclick=()=>{sMap.level=Number(btn.dataset.level);drawSmokeMap();};
+  $('floorSwitch').onclick=e=>{
+    if(e.target.dataset.level!=null){sMap.level=Number(e.target.dataset.level);drawSmokeMap();}
+  };
   els.smokeMapCanvas.addEventListener('click', smokeMapClick);
   els.smokeMap.addEventListener('contextmenu', e=>{ e.preventDefault(); closeSmokeMap(); });
 
@@ -157,7 +166,12 @@ function openSmokeMap(ent, key, mode='smoke'){
   if(sMap.open) return;
   G.hooks.releaseInput?.();
   sMap.points=[];
-  sMap.level=ent.pos.y>=2?1:0;
+  const levels=G.map.data.levels;
+  sMap.level=levels?levels.indexOf(levelAt(ent.pos.y)):ent.pos.y>=2?1:0;
+  $('floorSwitch').replaceChildren(...(levels?.map(l=>l.label)||['L0 地道','L1 天桥']).map((label,i)=>{
+    const btn=document.createElement('button');
+    btn.dataset.level=i;btn.textContent=label;return btn;
+  }));
   $('floorSwitch').classList.toggle('hidden',!G.map.data.bridges?.length);
   sMap.open = true; sMap.ent = ent; sMap.key = key; sMap.mode = mode;
   els.smokeMap.querySelector('h2').textContent=({tp:'传送落点',orbital:'轨道打击',tejoSalvo:'双点轰击',cloveRuse:'远程布烟'})[mode]||'战术布烟';
@@ -199,13 +213,16 @@ function drawCover(g,s,x,y,k){
 }
 function drawSmokeMap(){
   const c = els.smokeMapCanvas, g = c.getContext('2d');
-  const k = 460/WORLD, off = WORLD/2;
+  const k = 460/mapSpan(), off = mapSpan()/2;
   g.clearRect(0,0,460,460);
-  g.drawImage(mmStatic, 0,0,230,230, 0,0,460,460);
+  const level=G.map.data.levels?.[sMap.level];
+  if(level)drawFloor(g,level,460);
+  else g.drawImage(mmStatic, 0,0,230,230, 0,0,460,460);
   for(const button of $('floorSwitch').children)button.setAttribute('aria-pressed',+button.dataset.level===sMap.level);
   g.fillStyle=sMap.level?'#ffbd594f':'#42e4ed42';
-  for(const [l,t,r,b] of G.map.data.bridges||[])g.fillRect((l+off)*k,(t+off)*k,(r-l)*k,(b-t)*k);
+  if(!level)for(const [l,t,r,b] of G.map.data.bridges||[])g.fillRect((l+off)*k,(t+off)*k,(r-l)*k,(b-t)*k);
   const visible=pos=>{
+    if(level)return levelAt(pos.y)===level;
     const deck=bridgeAt(pos.x,pos.z);
     return !deck || Number(pos.y>=deck[4]-.25)===sMap.level;
   };
@@ -222,6 +239,7 @@ function drawSmokeMap(){
     }
     // 自己（带朝向）
     g.save();
+    if(!visible(p.pos))g.globalAlpha=.23;
     g.translate((p.pos.x+off)*k,(p.pos.z+off)*k);
     g.rotate(-p.yaw);
     g.fillStyle = '#fff';
@@ -251,14 +269,15 @@ function smokeMapClick(e){
   const slot = ent.ab[sMap.key];
   if(sMap.key!=='x' && slot.n <= 0){ closeSmokeMap(); return; }
   const rect = els.smokeMapCanvas.getBoundingClientRect();
-  const k = 460/WORLD, off = WORLD/2;
+  const k = 460/mapSpan(), off = mapSpan()/2;
   const wx = (e.clientX - rect.left) * (460/rect.width) / k - off;
   const wz = (e.clientY - rect.top) * (460/rect.height) / k - off;
   if(!inAnyOpen(wx, wz)){ sfx.deny(); return; }
+  const pick=tacticalPoint(wx,wz,sMap.level);
+  if(!pick){sfx.deny();els.smokeMapInfo.textContent='此处无落脚点，请改选本层地面';return;}
   if(sMap.mode==='tp'){
     // 从影而袭：地图传送
     const from = ent.pos.clone();
-    const pick=tacticalPoint(wx,wz,sMap.level);
     const dest=snapToNav(pick.clone());
     if(Math.abs(dest.y-pick.y)>.65){sfx.deny();return;}
     ent.pos.set(dest.x, dest.y, dest.z);
@@ -272,14 +291,14 @@ function smokeMapClick(e){
     return;
   }
   if(sMap.mode!=='smoke'){
-    sMap.points.push(tacticalPoint(wx,wz,sMap.level));
+    sMap.points.push(pick);
     if(sMap.mode==='tejoSalvo' && sMap.points.length===1){drawSmokeMap();return;}
     confirmTargets(ent,sMap.key,sMap.points);
     closeSmokeMap();return;
   }
   slot.n--;
   if(slot.def.cd && !ent.abCd.e)ent.abCd.e=G.now+slot.def.cd;
-  const pt = tacticalPoint(wx,wz,sMap.level);
+  const pt = pick;
   targetRing(pt, 4.5, 1200);
   scheduleAbilityEvent(G.abilityEvents,G.now+1.1,()=>spawnSmoke(pt,4.5,ent.agent==='brimstone'?19.25:ent.agent==='clove'?13.5:15,AGENTS[ent.agent].color),'smoke');
   sfx.ability(ent.pos);
@@ -400,6 +419,17 @@ function drawMapPreview(map){
   const k = canvas.width/WORLD;
   ctx.setTransform(k,0,0,k,canvas.width/2,canvas.height/2);
   ctx.clearRect(-WORLD/2,-WORLD/2,WORLD,WORLD);
+  if(map.levels)previewFloors(ctx,map);
+  else drawLayout(ctx,map);
+  $('agentSelect').dataset.map=map.id;
+  $('agentSelect').style.setProperty('--photo','url("./assets/maps/'+map.id+'.jpg")');
+  $('siteList').innerHTML='包点 '+Object.keys(map.sites).map(key=>'<i>'+key+'</i>').join('');
+  $('photoIndex').textContent='MAP   '+String(MAPS.indexOf(map)+1).padStart(2,'0')+' / '+String(MAPS.length).padStart(2,'0');
+  $('mapName').textContent = map.name;
+  $('mapDesc').textContent = map.desc;
+}
+
+function drawLayout(ctx,map){
   const rect = ([x,z,x2,z2])=>ctx.fillRect(x,z,x2-x,z2-z);
   ctx.fillStyle = '#335164';
   map.open.forEach(rect);
@@ -428,11 +458,6 @@ function drawMapPreview(map){
       ctx.beginPath(); ctx.arc(x,z,1.6,0,Math.PI*2); ctx.fill();
     }
   }
-  $('agentSelect').style.setProperty('--photo','url("./assets/maps/'+map.id+'.jpg")');
-  $('siteList').innerHTML='包点 '+Object.keys(map.sites).map(key=>'<i>'+key+'</i>').join('');
-  $('photoIndex').textContent='MAP   '+String(MAPS.indexOf(map)+1).padStart(2,'0')+' / '+String(MAPS.length).padStart(2,'0');
-  $('mapName').textContent = map.name;
-  $('mapDesc').textContent = map.desc;
 }
 
 // ---------- 开局选择（两步式：先选图 → 再选特工） ----------
@@ -453,7 +478,9 @@ export function showAgentSelect(cb){
   $('backMaps').onclick = ()=> toStep(1);
   toStep(1);
   // 地图
-  let mapSel = MAPS[0].id;
+  const requested=new URLSearchParams(location.search).get('map');
+  const initial=MAPS.find(m=>m.id===requested)||MAPS[0];
+  let mapSel=initial.id;
   const modes=[...$('quickModes').children];
   const markMode=()=>modes.forEach((button,i)=>{
     const chosen=!!i===!!G.settings.quick;
@@ -483,15 +510,15 @@ export function showAgentSelect(cb){
     $('planBtn').setAttribute('aria-expanded',expanded);
     $('planBtn').querySelector('span').textContent=expanded?'返回实景':'放大战术图';
   };
-  drawMapPreview(MAPS[0]);
+  drawMapPreview(initial);
   els.mapCards.innerHTML = '';
-  MAPS.forEach((m,i)=>{
+  MAPS.forEach(m=>{
     const card = document.createElement('button');
-    card.className = 'mapCard' + (i===0?' sel':'');
+    card.className = 'mapCard' + (m===initial?' sel':'');
     card.title = m.desc;
     card.dataset.map=m.id;
     card.style.setProperty('--tile','url("./assets/maps/'+m.id+'.jpg")');
-    card.setAttribute('aria-pressed', i===0);
+    card.setAttribute('aria-pressed', m===initial);
     card.innerHTML = `<span>${Object.keys(m.sites).length+' 点'}</span><h3>${m.name}</h3>`;
     card.onclick = ()=>{
       mapSel = m.id;
@@ -811,10 +838,12 @@ function prerenderMinimap(){
   mmStatic.width = mmStatic.height = 230;
 }
 export function renderMinimapStatic(){
+  _mmLast=-Infinity;
+  if(G.map.data.levels)return;
   const g = mmStatic.getContext('2d');
   g.fillStyle = '#0c141c';
   g.fillRect(0,0,230,230);
-  const k = 230/WORLD, off = WORLD/2;
+  const k = 230/mapSpan(), off = mapSpan()/2;
   g.fillStyle = '#26333d';
   for(const b of G.map.walls){
     g.fillRect((b.min.x+off)*k, (b.min.z+off)*k, (b.max.x-b.min.x)*k, (b.max.z-b.min.z)*k);
@@ -844,8 +873,11 @@ function drawMinimap(){
   _mmLast = G.now;
   const c = els.minimap, g = c.getContext('2d');
   g.clearRect(0,0,230,230);
-  g.drawImage(mmStatic,0,0);
-  const k = 230/WORLD, off = WORLD/2;
+  const reference=G.player?.alive?G.player:G.observerTarget||G.spectatingEnt;
+  const level=G.map.data.levels && levelAt(reference?.pos.y??4);
+  if(level)drawFloor(g,level,230);
+  else g.drawImage(mmStatic,0,0);
+  const k = 230/mapSpan(), off = mapSpan()/2;
   const P = pos => [(pos.x+off)*k, (pos.z+off)*k];
   const m = G.match;
 
@@ -859,6 +891,7 @@ function drawMinimap(){
       })));
   }
   for(const s of G.smokes){
+    if(level && levelAt((s.ground||s.pos).y)!==level)continue;
     const [x,y]=P(s.pos);
     g.fillStyle='#d3e3f074';drawCover(g,s,x,y,k);
   }
@@ -867,10 +900,13 @@ function drawMinimap(){
     const [x,y] = P(m.spike.pos);
     g.fillStyle = '#ff4655';
     g.beginPath(); g.arc(x,y,4,0,7); g.fill();
+    if(level){
+      g.font='bold 11px monospace';g.fillStyle='#ff8083';
+      g.fillText(levelAt(m.spike.pos.y).label,x+6,y-3);
+    }
     g.strokeStyle = '#ff4655';
     if(m.spike.state==='planted'){ g.beginPath(); g.arc(x,y,6+Math.sin(G.now*6)*2,0,7); g.stroke(); }
   }
-  const reference=G.player?.alive?G.player:G.observerTarget||G.spectatingEnt;
   if(reference && G.map.data.tunnels?.length){
     const {x,y,z}=reference.pos;
     const below=G.map.data.bridges.some(([l,t,r,b,h])=>x>=l && x<=r && z>=t && z<=b && y<h-1.8);
@@ -882,7 +918,10 @@ function drawMinimap(){
     if(!e.alive || (e.team==='enemy' && !visCache.list.includes(e)))continue;
     const [x,y]=P(e.pos);
     g.fillStyle=e.team==='ally'?'#39d0c9':'#ff4655';
-    if(!e.isPlayer){g.beginPath();g.arc(x,y,3,0,7);g.fill();}
+    if(!e.isPlayer){
+      if(level && levelAt(e.pos.y)!==level)g.globalAlpha=.45;
+      g.beginPath();g.arc(x,y,3,0,7);g.fill();g.globalAlpha=1;
+    }
     if(reference && Math.abs(e.pos.y-reference.pos.y)>1){
       g.font='9px sans-serif';g.fillText(e.pos.y>reference.pos.y?'▲':'▼',x+3,y-2);
     }

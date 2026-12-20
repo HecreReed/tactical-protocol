@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { G } from './state.js';
-import { buildMap, clearTextureCache } from './map.js';
+import { levelAt,buildMap, clearTextureCache } from './map.js';
 import { clearRoundFX, initFX, updateFX, pulseBarriers } from './effects.js';
 import { initAudio } from './audio.js';
 import { initHUD, showAgentSelect, updateHUD, renderMinimapStatic, showLockHint, setBuyOpen } from './hud.js';
@@ -48,7 +48,7 @@ function initThree(){
 
 function buildLights(md){
   // 环境光：清冷阴影 + 暖色地面反射，营造 Valorant 式高对比
-  const night=md.id==='chongqing';
+  const night=md.id==='chongqing'||md.id==='zx';
   const hemi = new THREE.HemisphereLight(md.sky.hemi[0],night?md.sky.hemi[1]:0xaf9d92,night?1.25:1.55);
   G.scene.add(hemi);
 
@@ -193,6 +193,7 @@ window.render_game_to_text = () => {
   const payload={
     coordinateSystem:'x east-west, y up, z north-south; positions are world meters',
     mode:G.match?.training?'training':G.match?.phase||'agent-select',map:G.map?.id||null,
+    floor:G.map?.data.levels && player?levelAt(player.pos.y).label:null,
     allySide:G.match?.allySide||null,radio:G.radioOpen,order:G.match?.directive?.label||null,
     paused:G.paused,buyOpen:G.buyOpen,menuOpen:G.menuOpen,locked:G.locked,freeLook:G.freeLook,
     remaining:G.match?.training?null:Math.max(0,+((G.match?.tPhase||0)-G.now).toFixed(2)),

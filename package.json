@@ -9,7 +9,7 @@
     "start": "python3 -m http.server 8080 --protocol HTTP/1.1",
     "test": "node --test",
     "sync:agents": "node tools/sync_agents.mjs",
-    "smoke": "npm run build && node tools/smoke_game.mjs && node tools/smoke_match.mjs && node tools/smoke_controls.mjs && node tools/smoke_radio.mjs && node tools/smoke_motion.mjs && node tools/smoke_trigger.mjs && node tools/smoke_push.mjs && node tools/smoke_ground.mjs && node tools/smoke_training.mjs",
+    "smoke": "npm run build && node tools/smoke_game.mjs && node tools/smoke_match.mjs && node tools/smoke_controls.mjs && node tools/smoke_radio.mjs && node tools/smoke_motion.mjs && node tools/smoke_trigger.mjs && node tools/smoke_push.mjs && node tools/smoke_ground.mjs && node tools/smoke_training.mjs && node tools/smoke_zx.mjs",
     "smoke:roster": "npm run build && node tools/smoke_roster.mjs",
     "simulate": "npm run build && node tools/simulate_bots.mjs",
     "validate": "node tools/check_maps.mjs && node --input-type=module -e \"import {validateMaps} from './src/map.js'; console.log(JSON.stringify(validateMaps(),null,2))\""

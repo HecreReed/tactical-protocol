@@ -14,9 +14,9 @@ function segX(ax,az,bx,bz,r){ // 2D 线段 vs 矩形 (Liang-Barsky)
   if(!clip(dz, r[3]-az)) return false;
   return t0<=t1;
 }
-function nodesNear(nav,x,z,rad=2){
+function nodesNear(nav,[x,z,y=0],rad=2){
   const out=[];
-  nav.wps.forEach((w,i)=>{ if(Math.hypot(w.x-x,w.z-z)<rad) out.push(i); });
+  nav.wps.forEach((w,i)=>{ if(Math.abs(w.y-1.1-y)<.8 && Math.hypot(w.x-x,w.z-z)<rad) out.push(i); });
   return out;
 }
 function flood(nav, starts, barriers){
@@ -39,23 +39,28 @@ for(const md of MAPS){
   const report=[];
   const col=buildColliders(md, open);
   const nav=buildNav(md, col);
-  const atkStart=nodesNear(nav, md.spawns.atk[1][0], md.spawns.atk[1][1]);
-  const defStart=nodesNear(nav, md.spawns.def[1][0], md.spawns.def[1][1]);
-  const atkL=flood(nav, atkStart, null);
-  const reach=(set,x,z,label,rad=2.2)=>{ const ns=nodesNear(nav,x,z,rad); if(!ns.some(n=>set.has(n))){ report.push(label); fail++; } };
-  const noReach=(set,x,z,label)=>{ const ns=nodesNear(nav,x,z,1.2); if(ns.some(n=>set.has(n))){ report.push(label); fail++; } };
-  for(const k of Object.keys(md.sites)) reach(atkL, md.sites[k].plant[0], md.sites[k].plant[1], `live:ATK不能到${k}点`);
-  for(const p of md.defPostList) reach(atkL, p.p[0], p.p[1], `live:驻点${p.p}不可达`);
-  for(const k of Object.keys(md.stages||{})) reach(atkL, md.stages[k][0], md.stages[k][1], `live:集结${k}不可达`);
-  for(const k of Object.keys(md.atkHolds||{})) for(const h of md.atkHolds[k]) reach(atkL, h.p[0], h.p[1], `live:hold${h.p}不可达`);
-  // 购买阶段
-  const defB=flood(nav, defStart, md.barriers);
-  const atkB=flood(nav, atkStart, md.barriers);
-  for(const k of Object.keys(md.sites)) reach(defB, md.sites[k].plant[0], md.sites[k].plant[1], `buy:DEF不能到${k}点`);
-  for(const p of md.defPostList) reach(defB, p.p[0], p.p[1], `buy:DEF不能到驻点${p.p}`);
-  for(const s of md.spawns.atk) noReach(defB, s[0], s[1], `漏洞:DEF可达进攻出生${s}`);
-  for(const k of Object.keys(md.stages||{})) noReach(defB, md.stages[k][0], md.stages[k][1], `漏洞:DEF可达中立集结${k}`);
-  for(const k of Object.keys(md.sites)) noReach(atkB, md.sites[k].plant[0], md.sites[k].plant[1], `漏洞:ATK购买阶段可达${k}点`);
+  const atkStart=nodesNear(nav,md.spawns.atk[1]);
+  const defStart=nodesNear(nav,md.spawns.def[1]);
+  const atkL=flood(nav,atkStart,null);
+  const defB=flood(nav,defStart,md.barriers);
+  const atkB=flood(nav,atkStart,md.barriers);
+  const check=(set,point,label,required=true)=>{
+    const nearby=nodesNear(nav,point,required?2.2:1.2);
+    if(nearby.some(n=>set.has(n))!==required){report.push(label);fail++;}
+  };
+  for(const [key,{plant}] of Object.entries(md.sites)){
+    check(atkL,plant,`live:ATK不能到${key}点`);
+    check(defB,plant,`buy:DEF不能到${key}点`);
+    check(atkB,plant,`buy:ATK购买阶段可达${key}点`,false);
+    for(const h of md.atkHolds[key])check(atkL,h.p,`live:hold${h.p}不可达`);
+    check(atkL,md.stages[key],`live:集结${key}不可达`);
+    check(defB,md.stages[key],`buy:DEF可达中立集结${key}`,false);
+  }
+  for(const {p} of md.defPostList){
+    check(atkL,p,`live:驻点${p}不可达`);
+    check(defB,p,`buy:DEF不能到驻点${p}`);
+  }
+  for(const s of md.spawns.atk)check(defB,s,`buy:DEF可达进攻出生${s}`,false);
   console.log(`[${md.id}] ${report.length? report.join(' | ') : 'OK ✓'} (节点${nav.wps.length} buy-def可达${defB.size} buy-atk可达${atkB.size})`);
 }
 process.exit(fail?1:0);

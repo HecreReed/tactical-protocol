@@ -2,7 +2,7 @@ import {canAssist,reviveTick} from './rescue.js';
 import { G } from './state.js';
 import { V3, rayAABB, dist2d, yawTo, pitchTo, angDiff, clamp, rand, pick, gauss, deg, dirFromYawPitch } from './utils.js';
 import { canDamage,overdriveActive,fireOverdrive,curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyePos, losBlocked, updateBodyPose, rayWalls } from './combat.js';
-import { sameFloor, findPath, inSite, nearestWp, pathClear, snapToNav, navDistance, atNavGoal } from './map.js';
+import { liftAt,takeLift,sameFloor, findPath, inSite, nearestWp, pathClear, snapToNav, navDistance, atNavGoal } from './map.js';
 import { useAbility, botCast } from './abilities.js';
 import { removeDrop } from './effects.js';
 import { sfx } from './audio.js';
@@ -203,6 +203,8 @@ function setPath(bot, dest, alternate=false){
   return true;
 }
 
+const isLiftEdge=(a,b)=>b && Math.abs(a.y-b.y)>1 && a.x===b.x && a.z===b.z;
+
 function lookaheadTarget(bot, path, pathI){
   const maxSteps = 8, maxD = 7;
   const from = V3(bot.pos.x, bot.pos.y + 1.1, bot.pos.z);  // 转为路点 y 语义
@@ -225,7 +227,7 @@ function followPath(bot, dt, sprint=true){
   const a = bot.ai;
   if(a.pathI >= a.path.length){ bot.vel.x *= .8; bot.vel.z *= .8; return true; }
   // 如果紧贴第一个路径点则直接推进
-  if(a.pathI===0 && a.path.length>0 && waypointDistance(bot.pos, a.path[0]) < .55) a.pathI++;
+  if(a.pathI===0 && a.path.length>0 && !isLiftEdge(a.path[0],a.path[1]) && waypointDistance(bot.pos, a.path[0]) < .55) a.pathI++;
   // 到达最终节点附近：减速并标记到达
   if(a.pathI >= a.path.length - 1 && a.goal && atNavGoal(bot.pos, a.goal, 1.1)){
     bot.vel.x *= .35; bot.vel.z *= .35; return true;
@@ -236,6 +238,15 @@ function followPath(bot, dt, sprint=true){
     const cur = a.path[a.pathI], nxt = a.path[a.pathI+1];
     const dx = nxt.x - cur.x, dz = nxt.z - cur.z;
     const len2 = dx*dx + dz*dz;
+    if(isLiftEdge(cur,nxt)){
+      const dest=liftAt(bot.pos);
+      if(dest && Math.abs(dest.y+1.1-nxt.y)<.01){
+        if(takeLift(bot,dest)){sfx.teleport(dest);a.pathI++;continue;}
+        bot.vel.x=bot.vel.z=0;
+        return false;
+      }
+      break;
+    }
     if(len2 < 1e-4){ a.pathI++; continue; }
     const t = ((bot.pos.x - cur.x)*dx + (bot.pos.z - cur.z)*dz) / len2;
     // 贴墙转弯时探测半径可能擦到台阶。到达节点就沿相邻边走，避免原地反复瞄准脚下。
@@ -288,7 +299,7 @@ function followPath(bot, dt, sprint=true){
   const feet = V3(bot.pos.x, bot.pos.y+.7, bot.pos.z);
   const fwd = V3(mx,0,mz);
   const aheadD = rayWalls(feet, fwd, 1.5);
-  if(aheadD < 1.2){
+  if(aheadD < 1.2 && (!G.map.data?.levels || l>1.3)){
     const high = rayWalls(V3(bot.pos.x, bot.pos.y+1.35, bot.pos.z), fwd, 1.7);
     if(high > 1.5 && bot.grounded && aheadD < 1.0){
       bot.vel.y = 5.6; bot.grounded = false;
@@ -637,7 +648,7 @@ export function botAbilities(bot){
       if((assault || (post&&recent)) && smokes?.length){
         const index=a.flags.smokeIndex||0;
         const raw=smokes[index%smokes.length], pos=V3(raw[0],raw[2]||0,raw[1]);
-        if(!G.smokes.some(s=>dist2d(s.pos,pos)<3) && cast('e',pos,null,4)){a.flags.smokeIndex=index+1;return;}
+        if(!G.smokes.some(s=>sameFloor(s.ground||s.pos,pos) && dist2d(s.pos,pos)<3) && cast('e',pos,null,4)){a.flags.smokeIndex=index+1;return;}
       }
       if(bot.agent==='omen' && assault && closeToSite && cast('q',point))return;
       break;
@@ -1202,7 +1213,7 @@ function thinkAttack(bot){
           // 在假点丢一手技能造势
           if(!a.flags.fakeUtil && bot.ab.q.n>0 && FAKE_UTIL.has(bot.ab.q.def.type) && G.now>=a.abGate){
             const ch = G.map.chokes?.[stg.fake];
-            a.flags.fakeUtil=tryBotCast(bot,'q',ch ? V3(ch[0],0,ch[1]) : a.goal,null,2);
+            a.flags.fakeUtil=tryBotCast(bot,'q',ch ? tacticalPos(ch) : a.goal,null,2);
           }
           if(G.now > m.fakeEndT || G.now - m.liveStart > 16) m.fakeDone = true;
         } else {

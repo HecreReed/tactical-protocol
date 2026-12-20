@@ -3,6 +3,7 @@ import {chromium} from 'playwright';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {MAPS} from '../src/mapData.js';
 const shots={
+  zx:[-4,7,45,0,14.1,20,74],
   chongqing:[0,10,52,0,13,-15],
   meridian:[-3,8,36,0,7,-2],
   orchid:[-19,8,32,1,4,8],
@@ -31,8 +32,8 @@ try{
       for(const b of G.dynColliders)if(b.mesh)b.mesh.visible=false;
       G.scene.userData.transit?.(1.1);
       G.camera.position.set(...shot.slice(0,3));
-      G.camera.lookAt(...shot.slice(3));
-      G.camera.fov=54;G.camera.updateProjectionMatrix();
+      G.camera.lookAt(...shot.slice(3,6));
+      G.camera.fov=shot[6]||54;G.camera.updateProjectionMatrix();
       G.renderer.shadowMap.needsUpdate=true;
       G.renderer.render(G.scene,G.camera);
       return G.renderer.domElement.toDataURL('image/jpeg',.91).split(',')[1];

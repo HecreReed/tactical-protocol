@@ -1,3 +1,4 @@
+import {shanghaiZX} from './zx.js';
 const MAPS=[];
 
 function room(x1, z1, x2, z2){ return [x1, z1, x2, z2]; }
@@ -305,7 +306,7 @@ function site(rect,plant,stage,entry,retake,...holds){
   return {rect,plant,stage,entry,retake,holds};
 }
 function arena({id,name,desc,colors,rooms,lanes,targets,innerWalls=[],roofs=[],platforms,
-  bridges,steps,crates,tunnels=[],attack=[0,56],defense=[0,-56],gates=[44,-13]}){
+  bridges,steps,crates,levels,lifts,tunnels=[],attack=[0,56],defense=[0,-56],gates=[44,-13]}){
   const [top,mid,bot,sun,accent]=colors;
   const sky={top,mid,bot,fog:0xacc4cf,fogFar:245,sun,sunPos:[-45,65,21],hemi:[0xe4ecff,0x585560]};
   const sites={},stages={},smokePoints={},chokes={},atkHolds={},defPostList=[];
@@ -322,13 +323,13 @@ function arena({id,name,desc,colors,rooms,lanes,targets,innerWalls=[],roofs=[],p
     const key=keys[i%keys.length];
     defPostList.push({p:targets[key].holds[1+Math.floor(i/keys.length)],look:chokes[key]});
   }
-  const squad=([x,z])=>[0,-4,4,-8,8].map(dx=>[x+dx,z+Number(Math.abs(dx)>5)]);
+  const squad=([x,z,...height])=>[0,-4,4,-8,8].map(dx=>[x+dx,z+Number(Math.abs(dx)>5),...height]);
   const spawns={atk:squad(attack),atkYaw:0,def:squad(defense),defYaw:Math.PI};
   const barriers=gates.map((z,i)=>({rect:[-69,z-1,69,z+1],side:i?'def':'atk'}));
   const corridors=lanes.map(([width,...path])=>corridor(path,width));
-  const stairs=steps.map(([x1,z1,x2,z2,dir,h])=>({x1,z1,x2,z2,dir,h}));
+  const stairs=steps.map(([x1,z1,x2,z2,dir,h,base=0,rails=false])=>({x1,z1,x2,z2,dir,h,base,rails}));
   MAPS.push({...makeMap({id,name,desc,sky,accent,wallTone:0xb8ccdb,rooms,corridors,innerWalls,roofs,
-    platforms,bridges,stairs,crates,spawns,sites,stages,chokes,smokePoints,atkHolds,defPostList,barriers}),tunnels});
+    platforms,bridges,stairs,crates,spawns,sites,stages,chokes,smokePoints,atkHolds,defPostList,barriers}),levels,lifts,tunnels});
 }
 
 // 外环连近点，内环高架通往纵深双点。中央空井迫使队伍分流。
@@ -546,6 +547,7 @@ arena({
     [41,-32,3,2,0],[49,-27,1.8,1,1],[-47,-37,2,1,0],[-35,-40,3,2,1],
     [9,32,2.4,2,1],[-7,23,2,1,0],[36,7,2,2,0],[-44,7,3,2,0]],
 });
+arena(shanghaiZX(site));
 export const WORLD=140;
 export { MAPS };
 export default MAPS;

@@ -10,7 +10,35 @@ export { WORLD };
 
 const inRect = (x,z,r)=> x>=r[0]&&x<=r[2]&&z>=r[1]&&z<=r[3];
 
-export function inSite(pos){for(const k of Object.keys(G.map.sites)){if(inRect(pos.x,pos.z,G.map.sites[k].rect))return k;}return null;}
+export function inSite(pos){
+  for(const [key,site] of Object.entries(G.map.sites)){
+    if(inRect(pos.x,pos.z,site.rect) && (!G.map.data?.levels || Math.abs(pos.y-site.plant[2])<.8))return key;
+  }
+  return null;
+}
+export function levelAt(y,map=G.map.data){
+  return map.levels.reduce((a,b)=>Math.abs(a.y-y)<=Math.abs(b.y-y)?a:b);
+}
+export function liftAt(pos){
+  for(const {x,z,from,to} of G.map?.data?.lifts||[]){
+    if(Math.hypot(pos.x-x,pos.z-z)>1.4)continue;
+    if(Math.abs(pos.y-from)<.4)return V3(x,to,z);
+    if(Math.abs(pos.y-to)<.4)return V3(x,from,z);
+  }
+  return null;
+}
+
+export function takeLift(ent,dest){
+  if(!dest || G.now<ent.liftReady || ent.channel || ent.abilityState?.cocoon ||
+     G.now<ent.abilityState?.tether?.until || G.now<ent.abilityState?.gravnetUntil)return false;
+  if(G.dynColliders.some(({min,max})=>dest.y<max.y && dest.y+1.75>min.y &&
+     dest.x>min.x-.4 && dest.x<max.x+.4 && dest.z>min.z-.4 && dest.z<max.z+.4))return false;
+  ent.pos.copy(dest);
+  ent.vel.set(0,0,0);
+  ent.liftReady=G.now+1.2;
+  return true;
+}
+
 export function inAnyOpen(x,z){return G.map.openRects.some(r=>inRect(x,z,r));}
 
 function buildWalls(open){
@@ -30,7 +58,7 @@ function buildStairBoxes(s){
     else if(s.dir==='-x'){const w=(s.x2-s.x1)/steps;x2=s.x2-i*w;x1=x2-w;}
     else if(s.dir==='+z'){const w=(s.z2-s.z1)/steps;z1=s.z1+i*w;z2=z1+w;}
     else if(s.dir==='-z'){const w=(s.z2-s.z1)/steps;z2=s.z2-i*w;z1=z2-w;}
-    boxes.push({min:V3(x1,0,z1),max:V3(x2,h,z2)});}
+    boxes.push({min:V3(x1,s.base||0,z1),max:V3(x2,(s.base||0)+h,z2),walkable:true});}
   return boxes;
 }
 
@@ -38,17 +66,24 @@ function buildStairBoxes(s){
 export function buildColliders(md, open){
   const colliders=[];
   for(const b of buildWalls(open)) colliders.push(b);
-  for(const[x1,z1,x2,z2,h]of(md.innerWalls||[])) colliders.push({min:V3(x1,0,z1),max:V3(x2,h,z2)});
-  for(const[x1,z1,x2,z2,h]of(md.platforms||[])) colliders.push({min:V3(x1,0,z1),max:V3(x2,h,z2)});
-  for(const[x1,z1,x2,z2,y]of(md.bridges||[])) colliders.push({min:V3(x1,y-.35,z1),max:V3(x2,y,z2)});
-  for(const s of(md.stairs||[])) for(const b of buildStairBoxes(s)) colliders.push(b);
+  for(const[x1,z1,x2,z2,h,y=0]of(md.innerWalls||[])) colliders.push({min:V3(x1,y,z1),max:V3(x2,y+h,z2)});
+  for(const[x1,z1,x2,z2,h]of(md.platforms||[])) colliders.push({min:V3(x1,0,z1),max:V3(x2,h,z2),walkable:true});
+  for(const[x1,z1,x2,z2,y]of(md.bridges||[])) colliders.push({min:V3(x1,y-.35,z1),max:V3(x2,y,z2),walkable:true});
+  for(const s of md.stairs||[]){
+    for(const b of buildStairBoxes(s)){
+      colliders.push(b);
+      if(s.rails)for(const x of [s.x1,s.x2]){
+        colliders.push({min:V3(x-.095,b.max.y-.32,b.min.z),max:V3(x+.095,b.max.y+.85,b.max.z)});
+      }
+    }
+  }
   for(const[cx,cz,s,h,tone,y0]of(md.crates||[])) colliders.push({min:V3(cx-s/2,y0||0,cz-s/2),max:V3(cx+s/2,(y0||0)+h,cz+s/2),wood:!tone});
   // 屋顶碰撞体向上加高：任何跳跃/技能都无法站上屋顶
   for(const[x1,z1,x2,z2,y]of(md.roofs||[])) colliders.push({min:V3(x1,y,z1),max:V3(x2,y+2.6,z2)});
   return colliders;
 }
 
-// 双层网格导航：每格采样可站立楼层（地面 + 高台/桥面/楼梯顶 ≤3.2），
+// 多层网格只采样指定的楼板、展台和扶梯。
 // 相邻格高差 ≤.62 才连边（楼梯提供渐变），支持 AI 在高低差地图上寻路
 export function buildNav(md, colliders){
   const open = md.open;
@@ -91,7 +126,7 @@ export function buildNav(md, colliders){
       const near = query(x-1, z-1, x+1, z+1);
       const floors=new Set([0]);
       for(const b of near){
-        if(b.max.y>3.2 || b.max.y<.25) continue;
+        if(md.levels ? !b.walkable : b.max.y>3.2 || b.max.y<.25) continue;
         if(x>b.min.x-.15 && x<b.max.x+.15 && z>b.min.z-.15 && z<b.max.z+.15) floors.add(Math.round(b.max.y*20)/20);
       }
       for(const f of floors){
@@ -152,8 +187,14 @@ export function buildNav(md, colliders){
     }
   }
 
+  for(const {x,z,from,to} of md.lifts||[]){
+    const node=y=>idx.get(`${Math.floor(x)},${Math.floor(z)},${y}`);
+    const a=node(from),b=node(to);
+    if(a==null||b==null)throw new Error('直梯出口被阻挡');
+    edges[a].push(b);edges[b].push(a);
+  }
   // 先找出进攻出生点可达的最大连通区域，再在该区域内剪死胡同
-  const startCells = md.spawns.atk.map(([x,z])=>`${Math.floor(x)},${Math.floor(z)},0`).filter(k=>cells.has(k));
+  const startCells = md.spawns.atk.map(([x,z,y=0])=>`${Math.floor(x)},${Math.floor(z)},${y}`).filter(k=>cells.has(k));
   const start = startCells.length ? idx.get(startCells[0]) : 0;
   const mainSet=new Set([start]), q=[start];
   while(q.length){const c=q.shift();for(const n of edges[c])if(!mainSet.has(n)){mainSet.add(n);q.push(n);}}
@@ -446,8 +487,8 @@ export function buildMap(scene, mapId){
     siteKeys:Object.keys(md.sites),
     defPostList:md.defPostList,atkHolds:md.atkHolds,
     smokePoints:md.smokePoints,chokes:md.chokes,stages:md.stages,
-    spawns:{atk:md.spawns.atk.map(([x,z])=>({pos:V3(x,0,z),yaw:md.spawns.atkYaw})),def:md.spawns.def.map(([x,z])=>({pos:V3(x,0,z),yaw:md.spawns.defYaw}))},
-    barriers:md.barriers.map(b=>({min:V3(b.rect[0],0,b.rect[1]),max:V3(b.rect[2],md.tunnels?.length?7:4,b.rect[3]),side:b.side})),
+    spawns:{atk:md.spawns.atk.map(([x,z,y=0])=>({pos:V3(x,y,z),yaw:md.spawns.atkYaw})),def:md.spawns.def.map(([x,z,y=0])=>({pos:V3(x,y,z),yaw:md.spawns.defYaw}))},
+    barriers:md.barriers.map(b=>({min:V3(b.rect[0],0,b.rect[1]),max:V3(b.rect[2],md.levels?30:md.tunnels?.length?7:4,b.rect[3]),side:b.side})),
     accent:md.accent,mmExtra
   };
 
@@ -455,7 +496,7 @@ export function buildMap(scene, mapId){
   function safeSpawn(pos){
     const open=G.map.openRects;
     const inAny=(x,z)=>open.some(r=>x>=r[0]&&x<=r[2]&&z>=r[1]&&z<=r[3]);
-    const inSolid=(x,z)=>G.colliders.some(b=>b.max.y>0.5 && b.min.y<=1.4 && x>=b.min.x-0.35 && x<=b.max.x+0.35 && z>=b.min.z-0.35 && z<=b.max.z+0.35);
+    const inSolid=(x,z)=>G.colliders.some(b=>b.max.y>pos.y+.5 && b.min.y<=pos.y+1.4 && x>=b.min.x-0.35 && x<=b.max.x+0.35 && z>=b.min.z-0.35 && z<=b.max.z+0.35);
     if(inAny(pos.x,pos.z) && !inSolid(pos.x,pos.z)) return;
     let best=null,bd=Infinity;
     for(const w of G.map.wps){
@@ -526,6 +567,15 @@ export function pathClear(a,b, margin=.45){
   const l2 = Math.hypot(dx,dz)||1;
   const px = -dz/l2*margin, pz = dx/l2*margin;
   const feet = Math.min(a.y,b.y) - 1.1;
+  // 射线能越过中庭和梯井，走捷径前还要检查脚下是否连续。
+  if(G.map?.data?.levels){
+    const count=Math.ceil(l2/.65);
+    for(let i=1;i<count;i++){
+      const t=i/count,x=a.x+dx*t,z=a.z+dz*t,y=a.y+dy*t-1.1;
+      if(y>.6 && !colQuery(x,z,x,z).some(box=>box.walkable && Math.abs(box.max.y-y)<.68 &&
+         x>=box.min.x && x<=box.max.x && z>=box.min.z && z<=box.max.z))return false;
+    }
+  }
   const statics = colQuery(Math.min(a.x,b.x)-1, Math.min(a.z,b.z)-1, Math.max(a.x,b.x)+1, Math.max(a.z,b.z)+1);
   for(const list of [statics, G.dynColliders]){
     for(const box of list){
@@ -583,6 +633,13 @@ export function bridgeAt(x,z){
 }
 
 export function tacticalPoint(x,z,level){
+  const floor=G.map?.data?.levels?.[level];
+  if(floor){
+    const p=groundAt(x,z,floor.y+.35);
+    if(Math.abs(p.y-floor.y)>.6 || colQuery(x-.38,z-.38,x+.38,z+.38).some(b=>
+      b.max.y>p.y+.35 && b.min.y<p.y+1.75 && x>b.min.x-.38 && x<b.max.x+.38 && z>b.min.z-.38 && z<b.max.z+.38))return null;
+    return p;
+  }
   const bridge=bridgeAt(x,z);
   if(!bridge)return groundAt(x,z,3.25);
   return groundAt(x,z,level?bridge[4]:bridge[4]-.4);
@@ -672,14 +729,15 @@ export function findPath(fromPos, toPos, routeSeed=0, team=null){
   const hazards=team?G.zones.filter(z=>z.dps>0 && z.until>G.now && z.owner?.team!==team):[];
   const cost=(i,j)=>{
     const w=wps[j];
-    let cost=c2d(i,j)*(Math.abs(wps[i].y-w.y)>.2?1.35:1)*(1+routeBias(routeSeed,i,j));
+    const lift=Math.abs(wps[i].y-w.y)>1;
+    let cost=lift?12:c2d(i,j)*(Math.abs(wps[i].y-w.y)>.2?1.35:1)*(1+routeBias(routeSeed,i,j));
     for(const z of hazards){
-      if((z.type==='orbital'||Math.abs(w.y-1.1-z.pos.y)<1.25) &&
+      if(Math.abs(w.y-1.1-z.pos.y)<1.25 &&
           (w.x-z.pos.x)**2+(w.z-z.pos.z)**2<(z.r+1.4)**2)cost+=18;
     }
     for(const {min,max} of walls){
       if(w.y>=min.y && w.y<=max.y && w.x>=min.x-.44 && w.x<=max.x+.44 &&
-          w.z>=min.z-.44 && w.z<=max.z+.44)return cost+8;
+          w.z>=min.z-.44 && w.z<=max.z+.44)return cost+(lift?150:8);
     }
     return cost;
   };

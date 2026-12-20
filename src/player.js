@@ -679,6 +679,7 @@ export function updateObserver(dt){
   G.spectatingEnt=first?t:null;
   if(t){
     follow.update(cam,t,first,dt,G.settings.calm,rayWalls);
+    if(!first && t.mesh && cam.position.distanceTo(eyePos(t))<.72)t.mesh.visible=false;
   }else if(follow.target){
     follow.reset();
   }else if(G.observer){

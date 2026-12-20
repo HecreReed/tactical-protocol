@@ -176,7 +176,7 @@ export function screenHit(s,origin,dir,range){
 
 export function spawnSmoke(pos,r,dur,color=0x889fda){
   const mesh=new THREE.Mesh(new THREE.SphereGeometry(r,28,18),cloud(color));
-  const deck=bridgeAt(pos.x,pos.z)?.[4];
+  const deck=G.map?.data?.levels?pos.y+4:bridgeAt(pos.x,pos.z)?.[4];
   const low=deck!=null && pos.y<deck-.4;
   const ry=low?Math.max(.3,(deck-.35-pos.y)/2):r;
   mesh.position.copy(pos).y+=low?ry:deck!=null?ry-.2:r*.5;
@@ -204,8 +204,9 @@ export function spawnZone(type,pos,r,dur,dps,owner){
   scene.add(mesh);
   let beam=null;
   if(type==='orbital'){
-    beam=new THREE.Mesh(new THREE.CylinderGeometry(r*.92,r,34,48,1,true),column(color));
-    beam.position.copy(pos).y+=17;
+    const height=G.map?.data?.levels?3.65:34;
+    beam=new THREE.Mesh(new THREE.CylinderGeometry(r*.92,r,height,48,1,true),column(color));
+    beam.position.copy(pos).y+=height/2;
     scene.add(beam);
   }
   const z={type,pos:pos.clone(),r,until:G.now+dur,born:G.now,dps,owner,mesh,beam,sparks,tick:0};

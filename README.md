@@ -1,10 +1,14 @@
 # Tactical Protocol
 
-[在线试玩](https://hecrereed.github.io/tactical-protocol/) · 浏览器单机 5v5 战术射击。7 张地图，30 名角色，20 把枪。可观战 AI 对局。标准 13 胜，快速 5 胜。
+[在线试玩](https://hecrereed.github.io/tactical-protocol/) · 浏览器单机 5v5 战术射击。8 张地图，30 名角色，20 把枪。可观战 AI 对局。标准 13 胜，快速 5 胜。
 
 ![云端天桥与地道入口](assets/maps/cloudline.jpg)
 
-重庆、兰庭、沉箱港设两处包点，浮冰站、日晷城、云端设三处。子午环有 A、B、C、D 四点。点击右上角放大战术图。金色标记楼梯，云端的青色虚线标记地道。每场随机先攻或先守，半场换边。战术地图可切换 L0 地道、L1 天桥，双点轰击可分别选层。
+重庆、兰庭、沉箱港设两处包点，浮冰站、日晷城、云端设三处。子午环、上海百联 ZX 设四处。点击右上角放大战术图。金色标记楼梯，云端的青色虚线标记地道。每场随机先攻或先守，半场换边。云端战术图可切换 L0 地道、L1 天桥，双点轰击可分别选层。
+
+[上海百联 ZX](https://hecrereed.github.io/tactical-protocol/?map=zx) 取材于南京东路创趣场，按对战需要重排动线。A 在 1F 首发中庭，B 在 3F 模型工坊，C 在 6F 天幕剧场，D 在 B1 扭蛋街。两侧扶梯贯通七层，3F、5F 连桥交叉。小地图跟随所在楼层，战术图可独立选层。
+
+![上海百联 ZX 中庭和连桥](docs/screenshots/shanghai-zx.png)
 
 | 操作 | 按键 |
 | --- | --- |
@@ -13,7 +17,7 @@
 | 主武器、副武器、近战 | 1、2、3 |
 | 购买、出售本轮所购物品、提前开局 | B、商店右键、Enter |
 | 使用技能、终极技能 | C / Q / E、X |
-| 捡枪、回收装置 | 靠近按 F |
+| 捡枪、回收装置、百联 ZX 直梯往返 1F 和 6F | 靠近按 F |
 | 安放或拆除 Spike、扶起倒地队友 | 按住 F |
 | 丢枪、放下 Spike | G、Shift + G |
 | 赠枪、求枪 | 购买页先选队友，左键主武器赠枪，右键求枪。接收方需空出主武器栏 |
@@ -83,7 +87,7 @@ npm run simulate
 | --- | --- |
 | `main.js`、`state.js`、`game.js` | 游戏循环、共享状态、经济与回合 |
 | `training.js`、`rescue.js`、`matchStats.js` | 靶场、救援与赛后统计 |
-| `mapData.js`、`map.js`、`scenery.js`、`skyline.js`、`landmarks.js` | 地图布局、碰撞与导航、场景建模 |
+| `mapData.js`、`map.js`、`zx.js`、`zxScenery.js`、`floorPlan.js`、`scenery.js`、`skyline.js`、`landmarks.js` | 地图布局、碰撞与导航、场景建模 |
 | `player.js`、`viewMotion.js`、`combat.js`、`bots.js`、`radio.js` | 输入、武器、命中和 AI |
 | `agentCatalog.js`、`abilities.js`、`flight.js`、`groundUtility.js`、`agentMechanics.js` | 角色配置、施法、资源与持续效果 |
 | `models.js`、`abilityVisuals.js`、`effects.js`、`hud.js` | 模型、技能特效、商店与战术界面 |

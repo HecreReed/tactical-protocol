@@ -12,7 +12,7 @@ import { eyePos, losBlocked, makeEnt, makeWeapon, buildBody, resetBody } from '.
 import { initAbilities, roundRefill } from './abilities.js';
 import { initBotAI, resetBotRound } from './bots.js';
 import { advanceAction, stopAction, PLANT_SECONDS, DEFUSE_SECONDS } from './objective.js';
-import { inSite, atNavGoal, dropPosition } from './map.js';
+import { levelAt,liftAt,takeLift,inSite, atNavGoal, dropPosition } from './map.js';
 import { removeMesh, clearRoundFX, explosionFX, addMesh, addBarriers, removeBarriers, removeDrop, spawnDrop } from './effects.js';
 import { buildViewModel, switchSlot } from './player.js';
 import { sfx } from './audio.js';
@@ -490,6 +490,18 @@ function playerInteract(p, dt){
     }
   }
 
+  if(!tip && !p.channel && ['live','planted','buy'].includes(m.phase)){
+    const dest=liftAt(p.pos);
+    if(dest){
+      const floor=levelAt(dest.y);
+      tip='[F] 直梯 · '+floor.label+' '+floor.name;
+      if(G.pickupPressed && takeLift(p,dest)){
+        sfx.teleport(dest);
+        G.hooks.hudMsg?.(floor.label+' · '+floor.name);
+        tip=null;
+      }
+    }
+  }
   if(m.phase==='end') tip = null;
   G.hooks.interactTip?.(tip, p.channel, p.channel==='plant' ? m.spike.prog/PLANT_SECONDS : m.spike.defProg/DEFUSE_SECONDS);
 }

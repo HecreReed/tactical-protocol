@@ -11,7 +11,7 @@ function lanes(p){
     Math.abs(w.x-p.pos.x)<18 && !losBlocked(eye,w));
   const chosen=[];
   for(const [x,d] of [[0,12],[-5,18],[6,23],[-10,28],[11,32],[-4,6]]){
-    const ideal=V3(p.pos.x+x,1.1,p.pos.z-d);
+    const ideal=V3(p.pos.x+x,p.pos.y+1.1,p.pos.z-d);
     const best=points.filter(w=>chosen.every(c=>Math.abs(yawTo(p.pos,c)-yawTo(p.pos,w))>.085 && c.distanceTo(w)>2))
       .sort((a,b)=>a.distanceToSquared(ideal)-b.distanceToSquared(ideal))[0];
     chosen.push(best||points.find(w=>!chosen.includes(w))||G.map.wps[chosen.length]);

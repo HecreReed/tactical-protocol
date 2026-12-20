@@ -41,7 +41,7 @@ export function issueOrder(key){
   let scouts=null;
   if(push){
     // 未选点时以指挥者或观战队友为准，不读取进攻方计划。
-    const distance=(pos,[x,z])=>Math.hypot(pos.x-x,pos.z-z);
+    const distance=(pos,[x,z,y=0])=>Math.hypot(pos.x-x,pos.z-z,G.map.data?.levels?(pos.y-y)*1.5:0);
     focus??=Object.keys(G.map.sites).sort((a,b)=>
       distance(source.pos,G.map.chokes[a])-distance(source.pos,G.map.chokes[b]))[0];
     const entry=G.map.chokes[focus];

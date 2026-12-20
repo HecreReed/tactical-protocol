@@ -293,7 +293,7 @@ test('each map offers five reachable practice targets and a friendly patient',()
   for(const md of MAPS){
     G.colliders=buildColliders(md,md.open);
     G.map={data:md,openRects:md.open,wps:buildNav(md,G.colliders).wps,
-      spawns:{atk:md.spawns.atk.map(([x,z])=>({pos:V3(x,0,z)}))}};
+      spawns:{atk:md.spawns.atk.map(([x,z,y=0])=>({pos:V3(x,y,z)}))}};
     startTraining();
     assert.equal(ally.hp,45);
     assert.equal(new Set(targets.map(t=>t.pos.toArray().join())).size,5);
