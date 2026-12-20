@@ -168,7 +168,8 @@ function openSmokeMap(ent, key, mode='smoke'){
   sMap.points=[];
   const levels=G.map.data.levels;
   sMap.level=levels?levels.indexOf(levelAt(ent.pos.y)):ent.pos.y>=2?1:0;
-  $('floorSwitch').replaceChildren(...(levels?.map(l=>l.label)||['L0 地道','L1 天桥']).map((label,i)=>{
+  const labels=levels?.map(l=>l.label)??(G.map.data.campus?['L0 湖岸','L1 彩虹桥']:['L0 地道','L1 天桥']);
+  $('floorSwitch').replaceChildren(...labels.map((label,i)=>{
     const btn=document.createElement('button');
     btn.dataset.level=i;btn.textContent=label;return btn;
   }));
@@ -399,6 +400,21 @@ function weaponProfile(w){
   return '<svg class="profile" aria-hidden="true" viewBox="0 0 100 32"><path fill="currentColor" d="'+receiver+barrel+mag+'"/></svg>';
 }
 
+function drawCampus(g,campus){
+  g.save();
+  g.fillStyle='#238498';
+  for(const [l,t,r,b] of campus.ponds)g.fillRect(l,t,r-l,b-t);
+  g.strokeStyle='#ed9569';g.lineWidth=.68;
+  g.beginPath();
+  for(const [x,z] of campus.loop)g.lineTo(x,z);
+  g.closePath();g.stroke();
+  g.fillStyle='#fff3d6';
+  for(const [,x,z] of campus.stations){
+    g.beginPath();g.arc(x,z,1.06,0,7);g.fill();
+  }
+  g.restore();
+}
+
 function markLevels(g,map){
   g.save();
   g.fillStyle='#eab45c';
@@ -433,6 +449,7 @@ function drawLayout(ctx,map){
   const rect = ([x,z,x2,z2])=>ctx.fillRect(x,z,x2-x,z2-z);
   ctx.fillStyle = '#335164';
   map.open.forEach(rect);
+  if(map.campus)drawCampus(ctx,map.campus);
   ctx.fillStyle = '#60899a';
   map.platforms.forEach(rect);
   map.bridges.forEach(rect);
@@ -848,6 +865,10 @@ export function renderMinimapStatic(){
   for(const b of G.map.walls){
     g.fillRect((b.min.x+off)*k, (b.min.z+off)*k, (b.max.x-b.min.x)*k, (b.max.z-b.min.z)*k);
   }
+  if(G.map.data.campus){
+    g.save();g.translate(off*k,off*k);g.scale(k,k);
+    drawCampus(g,G.map.data.campus);g.restore();
+  }
   // 内墙/高台/箱子
   for(const r of G.map.mmExtra||[]){
     g.fillStyle = r.type==='wall' ? '#26333d' : r.type==='plat' ? '#3a4f5c' : '#31414d';
@@ -923,7 +944,14 @@ function drawMinimap(){
       g.beginPath();g.arc(x,y,3,0,7);g.fill();g.globalAlpha=1;
     }
     if(reference && Math.abs(e.pos.y-reference.pos.y)>1){
-      g.font='9px sans-serif';g.fillText(e.pos.y>reference.pos.y?'▲':'▼',x+3,y-2);
+      if(level && (G.observer || e.team==='ally') && levelAt(e.pos.y)!==level){
+        g.font='bold 10px monospace';g.strokeStyle='#081523';g.lineWidth=2;
+        const label=levelAt(e.pos.y).label;
+        const textX=e.pos.y>reference.pos.y?x+4:x-17;
+        g.strokeText(label,textX,y-3);g.fillText(label,textX,y-3);
+      }else{
+        g.font='9px sans-serif';g.fillText(e.pos.y>reference.pos.y?'▲':'▼',x+3,y-2);
+      }
     }
     if(m.spike.carrier===e){
       g.strokeStyle='#ffd575';g.lineWidth=1.5;g.strokeRect(x-5,y-5,10,10);

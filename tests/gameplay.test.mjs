@@ -34,12 +34,48 @@ test('all maps have themed paving and only exposed edges get facades',()=>{
   assert.ok(runs.every(f=>f.width===2));
 });
 
+test('Vyse holds her timed flash until she sees a target on her floor',()=>{
+  const bot=unit('vyse','enemy');
+  Object.assign(bot.ai,{state:'post',hold:bot.pos.clone(),holdLook:V3(0,0,-9)});
+  bot.ab.c.n=bot.ab.q.n=0;
+  botAbilities(bot);
+  assert.equal(bot.ab.e.n,1);
+  const target=bot.ai.target=unit('sage');
+  target.pos.set(0,4,-10);
+  botAbilities(bot);
+  assert.equal(bot.ab.e.n,1);
+  target.pos.y=0;
+  botAbilities(bot);
+  assert.equal(bot.ab.e.n,0);
+});
+
 test('silent steps leave no AI contact while a shot is heard',()=>{
   const p=unit('sage'),enemy=unit('jett','enemy');
   onNoise(p.pos,p,false);
   assert.equal(enemy.ai.pendingContact,null);
   onNoise(p.pos,p);
   assert.equal(enemy.ai.pendingContact.sourceId,p.id);
+});
+
+test('ZX ignores pre-round movement and sounds through slabs but hears the atrium',()=>{
+  const md=MAPS.find(m=>m.id==='zx');
+  G.map={data:md};G.colliders=buildColliders(md,md.open);
+  const source=unit('sage'),guard=unit('jett','enemy');
+  source.pos.set(-11,4,-11);
+  guard.pos.set(-11,12,-11);
+  onNoise(source.pos,source);
+  assert.equal(guard.ai.pendingContact,null);
+  guard.pos.y=4;
+  G.match.phase='buy';
+  onNoise(source.pos,source);
+  assert.equal(guard.ai.pendingContact,null);
+  G.match.phase='live';
+  onNoise(source.pos,source);
+  assert.equal(guard.ai.pendingContact.sourceId,source.id);
+  guard.ai.pendingContact=null;
+  guard.pos.set(0,12,1.8);source.pos.set(0,4,5);
+  onNoise(source.pos,source);
+  assert.equal(guard.ai.pendingContact?.sourceId,source.id);
 });
 
 test('failed casts do not consume the AI ability window, a primed dash can finish',()=>{

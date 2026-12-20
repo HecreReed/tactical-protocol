@@ -19,25 +19,6 @@ export function inSite(pos){
 export function levelAt(y,map=G.map.data){
   return map.levels.reduce((a,b)=>Math.abs(a.y-y)<=Math.abs(b.y-y)?a:b);
 }
-export function liftAt(pos){
-  for(const {x,z,from,to} of G.map?.data?.lifts||[]){
-    if(Math.hypot(pos.x-x,pos.z-z)>1.4)continue;
-    if(Math.abs(pos.y-from)<.4)return V3(x,to,z);
-    if(Math.abs(pos.y-to)<.4)return V3(x,from,z);
-  }
-  return null;
-}
-
-export function takeLift(ent,dest){
-  if(!dest || G.now<ent.liftReady || ent.channel || ent.abilityState?.cocoon ||
-     G.now<ent.abilityState?.tether?.until || G.now<ent.abilityState?.gravnetUntil)return false;
-  if(G.dynColliders.some(({min,max})=>dest.y<max.y && dest.y+1.75>min.y &&
-     dest.x>min.x-.4 && dest.x<max.x+.4 && dest.z>min.z-.4 && dest.z<max.z+.4))return false;
-  ent.pos.copy(dest);
-  ent.vel.set(0,0,0);
-  ent.liftReady=G.now+1.2;
-  return true;
-}
 
 export function inAnyOpen(x,z){return G.map.openRects.some(r=>inRect(x,z,r));}
 
@@ -126,7 +107,7 @@ export function buildNav(md, colliders){
       const near = query(x-1, z-1, x+1, z+1);
       const floors=new Set([0]);
       for(const b of near){
-        if(md.levels ? !b.walkable : b.max.y>3.2 || b.max.y<.25) continue;
+        if((md.levels || md.campus) ? !b.walkable : b.max.y>3.2 || b.max.y<.25) continue;
         if(x>b.min.x-.15 && x<b.max.x+.15 && z>b.min.z-.15 && z<b.max.z+.15) floors.add(Math.round(b.max.y*20)/20);
       }
       for(const f of floors){
@@ -187,12 +168,6 @@ export function buildNav(md, colliders){
     }
   }
 
-  for(const {x,z,from,to} of md.lifts||[]){
-    const node=y=>idx.get(`${Math.floor(x)},${Math.floor(z)},${y}`);
-    const a=node(from),b=node(to);
-    if(a==null||b==null)throw new Error('直梯出口被阻挡');
-    edges[a].push(b);edges[b].push(a);
-  }
   // 先找出进攻出生点可达的最大连通区域，再在该区域内剪死胡同
   const startCells = md.spawns.atk.map(([x,z,y=0])=>`${Math.floor(x)},${Math.floor(z)},${y}`).filter(k=>cells.has(k));
   const start = startCells.length ? idx.get(startCells[0]) : 0;
@@ -729,15 +704,14 @@ export function findPath(fromPos, toPos, routeSeed=0, team=null){
   const hazards=team?G.zones.filter(z=>z.dps>0 && z.until>G.now && z.owner?.team!==team):[];
   const cost=(i,j)=>{
     const w=wps[j];
-    const lift=Math.abs(wps[i].y-w.y)>1;
-    let cost=lift?12:c2d(i,j)*(Math.abs(wps[i].y-w.y)>.2?1.35:1)*(1+routeBias(routeSeed,i,j));
+    let cost=c2d(i,j)*(Math.abs(wps[i].y-w.y)>.2?1.35:1)*(1+routeBias(routeSeed,i,j));
     for(const z of hazards){
       if(Math.abs(w.y-1.1-z.pos.y)<1.25 &&
           (w.x-z.pos.x)**2+(w.z-z.pos.z)**2<(z.r+1.4)**2)cost+=18;
     }
     for(const {min,max} of walls){
       if(w.y>=min.y && w.y<=max.y && w.x>=min.x-.44 && w.x<=max.x+.44 &&
-          w.z>=min.z-.44 && w.z<=max.z+.44)return cost+(lift?150:8);
+          w.z>=min.z-.44 && w.z<=max.z+.44)return cost+8;
     }
     return cost;
   };

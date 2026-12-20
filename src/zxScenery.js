@@ -299,7 +299,7 @@ export function buildZX(scene,md,steps,rnd){
         screen(id,-side*5,y+.49,7.97,5.48,.76,Math.PI);
       }
     }
-    if(i!==1)screen(id,0,y+1.74,-21.32,8,1.69);
+    screen(id,0,y+1.74,-21.32,8,1.69);
     if(i===6){
       for(let j=0;j<14;j++){
         box(10.5,24.016,-20+j*.44,9,.018,.07,j%2?pink:cyan,true);
@@ -309,6 +309,19 @@ export function buildZX(scene,md,steps,rnd){
       for(const offset of [0,.28]){
         box(d*(10+offset),y+.017,0,.05,.018,16,color,true);
         box(0,y+.017,d*(8.7+offset),20,.018,.045,color,true);
+      }
+    }
+  }
+  for(const {name,from:[x,z,y],to:[r,b]} of md.sightlines){
+    const across=x!==r, tint=md.levels[y/4].color;
+    const plate=sign(name+'   /   '+(r-x+b-z)+' M',navy,tint,7);
+    for(const d of [-1,1]){
+      const cx=(x+r)/2,cz=(z+b)/2;
+      if(across)box(cx,y+.016,z+d*1.32,r-x,.016,.055,tint,true);
+      else box(x+d*1.32,y+.016,cz,.055,.016,b-z,tint,true);
+      screen(plate,cx+d*(r-x)*.46,y+3.13,cz+d*(b-z)*.46,3.94,.57,across?-d*Math.PI/2:d>0?Math.PI:0);
+      for(let i=-14;i<=14;i+=2){
+        box(cx+(across?i:d*1.14),y+.016,cz+(across?d*1.14:i),across?.6:.12,.017,across?.12:.6,ice,true);
       }
     }
   }
@@ -343,17 +356,6 @@ export function buildZX(scene,md,steps,rnd){
         }
       }
     }
-  }
-  const liftText=sign('直梯   1F  ⇄  6F',navy,cyan,7);
-  for(const {x,z,from,to} of md.lifts)for(const y of [from,to]){
-    const side=Math.sign(x);
-    screen(liftText,side*23.52,y+2.1,z,3.1,.72,-side*Math.PI/2);
-    for(const d of [-1,1]){
-      box(x+1.4*d,y+.02,z,.08,.025,2.86,cyan,true);
-      box(x,y+.02,z+1.4*d,2.86,.025,.08,cyan,true);
-      box(side*23.48,y+1.65,z+1.43*d,.18,3.3,.09,cyan,true);
-    }
-    screen(sign(y===from?'▲ 6F':'▼ 1F',cyan,navy,3),x,y+.022,z,2.3,1,0,-Math.PI/2);
   }
   for(const [key,{rect:[l,t,r,b],plant:[x,z,y]}] of Object.entries(md.sites)){
     const gold=0xffce59;

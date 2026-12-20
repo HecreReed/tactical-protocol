@@ -1,3 +1,4 @@
+import {buildCampus} from './campusScenery.js';
 import {buildZX} from './zxScenery.js';
 import { landmarks } from './landmarks.js';
 import { buildChongqing } from './skyline.js';
@@ -8,7 +9,7 @@ const palettes={
   zx:['mall',0x677493,0x30375a,0x24264b,0xff8851,'tile'],
   chongqing:['city',0x677493,0x30375a,0x24264b,0xff8851,'asphalt'],
   meridian: ['city',0xbed0d5,0x274258,0x305271,0x37eac9,'stone'],
-  orchid:   ['court',0xf0ddba,0xa74034,0x234757,0xffbd4a,'tile'],
+  lianqiu:  ['campus',0xeed6b3,0x715343,0x53687c,0xf3b85a,'stone'],
   iceberg:  ['ridge',0xd3e4ef,0x355577,0x506582,0x29c2f7,'snow'],
   ballast:  ['port',0xc6cdca,0x314960,0x27627e,0xff812c,'deck'],
   cloudline:['skyport',0xe4e8ed,0x29405f,0x497697,0xffb950,'deck'],
@@ -97,21 +98,17 @@ export function facades(walls,size){
   return runs;
 }
 
-function panelTexture(court,port){
+function panelTexture(port){
   return texture(512,256,(g,w,h)=>{
-    g.fillStyle=court?'#673528':'#203442';g.fillRect(0,0,w,h);
+    g.fillStyle='#203442';g.fillRect(0,0,w,h);
     const glass=g.createLinearGradient(0,0,0,h);
-    glass.addColorStop(0,court?'#d59558':'#5f96a9');
-    glass.addColorStop(1,court?'#fff0bd':'#23394b');
+    glass.addColorStop(0,'#5f96a9');
+    glass.addColorStop(1,'#23394b');
     for(let i=0;i<4;i++){
       const x=i*122+16;
       g.fillStyle=glass;g.fillRect(x,14,111,224);
-      g.fillStyle=court?'#713629':'#273846';
-      if(court){
-        for(let u=1;u<4;u++)g.fillRect(x+u*27,14,4,224);
-        for(const y of [41,68,183,210])g.fillRect(x,y,111,4);
-        g.strokeStyle='#713629';g.lineWidth=5;g.strokeRect(x+9,79,93,94);
-      }else if(port){
+      g.fillStyle='#273846';
+      if(port){
         for(let y=20;y<235;y+=14)g.fillRect(x,y,111,9);
       }else{
         g.fillRect(x,154,111,6);g.fillRect(x,192,111,4);
@@ -124,7 +121,7 @@ function panelTexture(court,port){
 export function buildScenery(scene,md,walls,size,steps,maps){
   const [style,plaster,wood,roof,accent]=palettes[md.id];
   const cloud=style==='skyport', sundial=style==='sundial';
-  const court=style==='court', ridge=style==='ridge', port=style==='port';
+  const ridge=style==='ridge', port=style==='port';
   let seed=[...md.id].reduce((n,c)=>n*31+c.charCodeAt(0),1)>>>0;
   const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
   sky(scene,md,rnd);
@@ -132,7 +129,7 @@ export function buildScenery(scene,md,walls,size,steps,maps){
   const cube=new T.BoxGeometry(), batches=new Map();
   const solid=new T.MeshStandardMaterial({roughness:.85});
   const lit=new T.MeshBasicMaterial({toneMapped:false});
-  const pane=new T.MeshBasicMaterial({map:panelTexture(court,port),toneMapped:false});
+  const pane=new T.MeshBasicMaterial({map:panelTexture(port),toneMapped:false});
   const stone=new T.MeshStandardMaterial({map:maps.wall,roughness:.9});
   const crate=new T.MeshStandardMaterial({map:maps.crate,roughness:.88});
   const metal=new T.MeshStandardMaterial({map:maps.metal,roughness:.74});
@@ -164,7 +161,7 @@ export function buildScenery(scene,md,walls,size,steps,maps){
       g.fillStyle=rnd()>.6?'#ffffff1a':'#4f453710';
       g.fillRect(rnd()*w,rnd()*h,1+rnd()*3,1+rnd()*4);
     }
-    if(court||ridge){
+    if(ridge){
       g.fillStyle='#29334424';
       for(let i=0;i<6;i++){
         g.fillRect(0,247-i*12,w,1.2);
@@ -179,28 +176,13 @@ export function buildScenery(scene,md,walls,size,steps,maps){
   const finishMat=new T.MeshStandardMaterial({map:finish,roughness:.97});
   const posted=new Set();
   const cloth=new T.MeshStandardMaterial({map:texture(128,384,g=>{
-    g.fillStyle=court?'#cb3726':port?'#ed983b':'#2b7082';g.fillRect(0,0,128,384);
+    g.fillStyle=port?'#ed983b':'#2b7082';g.fillRect(0,0,128,384);
     g.strokeStyle='#ffdf91';g.lineWidth=4;g.strokeRect(8,4,112,374);
     g.textAlign='center';g.fillStyle='#fff5d3';g.font='bold 72px sans-serif';
     [...md.name].forEach((letter,i)=>g.fillText(letter,64,174+i*88));
     g.translate(64,57);g.rotate(Math.PI/4);g.strokeRect(-18,-18,36,36);
     g.fillRect(-9,-9,18,18);
   })});
-  // 空中吊索由短直段拟合悬链线，最低点在出生区净空以上。
-  function garland(z){
-    const n=24, y=i=>5.3+1.8*((i-n/2)/(n/2))**2;
-    for(let i=0;i<n;i++){
-      const x=(i-n/2)*1.25, dy=y(i+1)-y(i);
-      part(x+.625,y(i)+dy/2,z,Math.hypot(1.25,dy)+.02,.041,.04,shade,0,Math.atan2(dy,1.25));
-      if(i%2===0||i===1||i===n-1)continue;
-      part(x,y(i)-.16,z,.04,.32,.04,wood);
-      part(x,y(i)-.57,z,.53,.67,.53,i%4===1?0xff613b:glow,0,0,lit,pipe);
-      for(const dy of [-.22,-.9])part(x,y(i)+dy,z,.44,.06,.44,wood);
-      part(x,y(i)-1.05,z,.065,.28,.065,accent);
-    }
-    for(const x of [-15,15])part(x,5.6,z,.16,3.2,.16,wood);
-  }
-  if(court)for(const sign of [-1,1])garland(sign*(sign>0?48.4:50.6));
   function plaque(label){
     return signs[label] ||= new T.MeshBasicMaterial({toneMapped:false,map:texture(384,192,g=>{
       g.fillStyle='#1b313b';g.fillRect(0,0,384,192);
@@ -214,7 +196,7 @@ export function buildScenery(scene,md,walls,size,steps,maps){
     const add=(u,y,v,w,h,d,col,mat=solid,rz=0,geo=cube)=>
       part(x+cs*u+sn*v,y,z-sn*u+cs*v,w,h,d,col,yaw,rz,mat,geo);
     add(0,.26,.01,len,.52,.09,shade);
-    add(0,.56,.03,len,.065,.12,court?wood:accent);
+    add(0,.56,.03,len,.065,.12,accent);
     add(0,H-.24,.03,len,.36,.16,wood);
     add(0,H-.05,.06,len+.05,.1,.26,roof);
     if(len<1.45 || H<2.9)return;
@@ -245,7 +227,7 @@ export function buildScenery(scene,md,walls,size,steps,maps){
         add(u,y,.094,w*.69,.91,.05,0xffffff,pane);
         add(u,y-.6,.1,w*.69+.4,.11,.26,wood);
       } else {
-        add(u,H-.58,.08,w*.73,.08,.13,court?accent:0x8dd9ed);
+        add(u,H-.58,.08,w*.73,.08,.13,0x8dd9ed);
       }
       if((paint<.17 || (outer && Math.abs(az)>47 && Math.abs(ax)<14)) && w>3.9){
         const edge=u+(cs*ax<0 ? 1:-1)*(w*.5-.62);
@@ -264,24 +246,6 @@ export function buildScenery(scene,md,walls,size,steps,maps){
         for(let i=-w/2+.46;i<w/2;i+=1.05)add(u+i,H+.69,-.15,.55,.53,.68,plaster);
         add(u,H-.18,.13,w,.12,.27,accent);
         for(const side of [-1,1])add(u+side*(w/2-.25),H-.85,.04,.28,1.7,.2,plaster);
-      }else if(court){
-        add(u,H+.08,-.36,w+.025,.24,1.64,roof);
-        add(u,H+.25,-.69,w+.025,.17,1.15,roof);
-        add(u,H+.39,-.91,w+.025,.15,.56,roof);
-        add(u,H-.12,.32,w,.075,.16,accent);
-        if(paint<.32 && w>=4.1){
-          for(const a of [-1,1]){
-            add(u+a*(w/2-.24),H+.27,.43,.78,.14,.27,roof,solid,a*.35);
-            add(u+a*(w/2-.24),H-.36,.147,.62,.14,.26,wood,solid,a*-.68);
-          }
-        }
-        if(paint>.36 && paint<.64){
-          const a=u-w/2+.56;
-          add(a,H-.29,.34,.07,.6,.07,wood);
-          add(a,H-.87,.34,.39,.62,.39,0xff773a,lit,0,pipe);
-          for(const v of [-.32,.32]) add(a,H-.87+v,.34,.41,.048,.41,Math.abs(v)>.3?wood:glow,solid,0,pipe);
-          add(a,H-1.34,.34,.048,.28,.048,accent);
-        }
       }else{
         add(u-w/2+.12,H-.62,.14,.36,.54,.1,accent);
         if(paint>.55) add(u,H-.42,.12,1.48,.055,.12,0xc6faff,lit);
@@ -305,15 +269,13 @@ export function buildScenery(scene,md,walls,size,steps,maps){
         add(u,H+h*.51,-1.84,w-.09,1.22,2.87,0xffffff,pane);
         add(u,H+h*.51+.67,-1.84,w,.12,2.95,wood);
         add(u,H+h,-1.71,w+.28,.34,3.64,roof);
-        if(court){
-          add(u,H+h+.35,-1.71,w-.42,.42,2.35,roof);
-          add(u,H+h+.67,-1.71,w-1,.32,1.15,roof);
-        }else add(u,H+h+.36,-1.68,1.62,.59,1.55,wood);
+        add(u,H+h+.36,-1.68,1.62,.59,1.55,wood);
       }
     }
   }
-  for(const f of facades(walls,size))elevation(f.x,f.z,f.width,f.yaw,4,true);
-  for(const [l,t,r,b,h] of md.innerWalls){
+  if(md.campus)buildCampus(scene,md,{part,box,solid,lit,texture,rnd,rock});
+  else for(const f of facades(walls,size))elevation(f.x,f.z,f.width,f.yaw,4,true);
+  if(!md.campus)for(const [l,t,r,b,h] of md.innerWalls){
     box((l+r)/2,h/2,(t+b)/2,r-l,h,b-t,plaster);
     for(const sign of [-1,1]){
       if(r-l>b-t)elevation((l+r)/2,sign>0?b:t,r-l,sign>0?0:Math.PI,h,false);
@@ -323,7 +285,7 @@ export function buildScenery(scene,md,walls,size,steps,maps){
   for(const [l,t,r,b,y] of md.roofs){
     const x=(l+r)/2,z=(t+b)/2,w=r-l,d=b-t;
     box(x,y+.16,z,w,.32,d,wood);
-    for(let k=0;k<4;k++)box(x,y+.48+.42*k,z,w*(1-k*.13),.43,d*(1-k*.19),k===0?roof:court?roof:plaster);
+    for(let k=0;k<4;k++)box(x,y+.48+.42*k,z,w*(1-k*.13),.43,d*(1-k*.19),k===0?roof:plaster);
     for(let i=0;i<d;i+=3.4){
       part(x,y-.04,t+i,w,.11,.24,wood);
       part(x,y-.112,t+i,2.3,.04,.16,glow,0,0,lit);
@@ -364,7 +326,7 @@ export function buildScenery(scene,md,walls,size,steps,maps){
     part(x+(dx?sign*w/2:0),b.y-.027,z+(dx?0:sign*d/2),dx?.08:w,.06,dx?d:.08,accent);
   }
   for(const [x,z,s,h,type,y=0] of md.crates){
-    box(x,y+h/2,z,s,h,s,0xffffff,type?metal:crate);
+    box(x,y+h/2,z,s,h,s,md.campus?0xffdfa8:0xffffff,type?metal:crate);
     for(const a of [-1,1])for(const b of [-1,1]){
       part(x+a*(s/2-.05),y+h/2,z+b*(s/2-.05),.14,h+.024,.14,shade);
       part(x+a*(s/2-.05),y+h-.18,z+b*(s/2-.05),.16,.15,.16,accent);
@@ -399,19 +361,6 @@ export function buildScenery(scene,md,walls,size,steps,maps){
       part(x,h+6,z,7.8,.36,7.8,accent);
       part(x,h+7,z,5,5,5,0x439695,0,0,solid,rock);
       part(x,h+11,z,.16,6,.16,accent);
-    }else if(court){
-      const stories=Math.max(2,Math.floor(h/4));
-      for(let j=0;j<stories;j++){
-        const y=4*j,w=11-j*.77;
-        part(x,y+1.6,z,w,3.38,w,j%2?wood:plaster);
-        part(x,y+2.09,z,w+.09,1.49,w+.09,0xffffff,0,0,pane);
-        for(let k=0;k<4;k++)part(x,y+3.05+k*.33,z,w+4-k*1.6,.36,w+4-k*1.6,roof);
-        part(x,y+2.91,z,w+4.06,.12,w+4.06,accent);
-        for(const a of [-1,1])for(const b of [-1,1]){
-          part(x+a*(w/2+1.94),y+3.51,z+b*(w/2+1.94),1.92,.31,.34,roof,0,a*.44);
-        }
-      }
-      part(x,stories*4+2,z,.64,4,.64,accent,0,0,solid,cone);
     }else if(port){
       for(const a of [-1,1]){
         part(x+a*6,h/2,z,1.2,h,2.1,accent,0,a*.16);
@@ -448,29 +397,23 @@ export function buildScenery(scene,md,walls,size,steps,maps){
       part(sign*15,14,-3,.16,9,.16,accent,0,0,lit);
     }
   }
-  if(!night&&!cloud)for(let i=0;i<50;i++){
+  if(!night&&!cloud&&!md.campus)for(let i=0;i<50;i++){
     const a=i*Math.PI*2/50;
     const r=135+rnd()*39,h=12+rnd()*(ridge?33:20);
     part(Math.cos(a)*r,0,Math.sin(a)*r,24+rnd()*21,h,34,0x698196,a,.16,solid,rock);
   }
-  if(!night&&!cloud)for(const sign of [-1,1]){
+  if(!night&&!cloud&&!md.campus)for(const sign of [-1,1]){
     for(const x of [-56,9,54])landmark(x*sign,sign*88,(20+12*rnd())*(style==='city'?1.8:port?1.46:1));
     for(const z of [-43,28])landmark(sign*88,z,18+9*rnd());
   }
-  if(!night&&!cloud)for(let i=0;i<64;i++){
+  if(!night&&!cloud&&!md.campus)for(let i=0;i<64;i++){
     const x=(rnd()-.5)*123,z=(rnd()-.5)*118;
     const padding=style==='city'?6.8:1.4;
     if(md.open.some(([l,t,r,b])=>x>=l-padding&&x<=r+padding&&z>=t-padding&&z<=b+padding))continue;
     const h=4+rnd()*6;
-    if(court||ridge){
+    if(ridge){
       part(x,4+h*.23,z,.49,h*.53,.55,0x60483e,0,0,solid,pipe);
-      if(ridge){
-        for(let k=0;k<3;k++)part(x,4+h*(.42+k*.21),z,2.28-k*.36,h*.56,2.28-k*.36,k===2&&md.id==='iceberg'?0xf0fafa:0x39695e,0,0,solid,cone);
-      }else{
-        const pink=rnd()<.38;
-        for(let k=0;k<7;k++)part(x+Math.cos(k)*1.6,4+h*.48+rnd()*1.6,z+Math.sin(k)*1.6,2.6,1.6,2.4,
-          pink?(k%2?0xe97781:0xf4ada1):(k%2?0x417656:0x6a904d),k,.23,solid,rock);
-      }
+      for(let k=0;k<3;k++)part(x,4+h*(.42+k*.21),z,2.28-k*.36,h*.56,2.28-k*.36,k===2&&md.id==='iceberg'?0xf0fafa:0x39695e,0,0,solid,cone);
     }else if(port){
       part(x,4+h*.5,z,1.95,h,1.95,roof,0,0,solid,pipe);
       for(const k of [.85,.94])part(x,4+h*k,z,2.05,.31,2.05,accent,0,0,solid,pipe);

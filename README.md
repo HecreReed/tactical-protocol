@@ -4,9 +4,13 @@
 
 ![云端天桥与地道入口](assets/maps/cloudline.jpg)
 
-重庆、兰庭、沉箱港设两处包点，浮冰站、日晷城、云端设三处。子午环、上海百联 ZX 设四处。点击右上角放大战术图。金色标记楼梯，云端的青色虚线标记地道。每场随机先攻或先守，半场换边。云端战术图可切换 L0 地道、L1 天桥，双点轰击可分别选层。
+重庆、华为练秋湖、沉箱港设两处包点，浮冰站、日晷城、云端、上海百联 ZX 设三处。子午环设四处。点击右上角放大战术图。金色标记楼梯，云端的青色虚线标记地道。每场随机先攻或先守，半场换边。云端战术图可切换 L0 地道、L1 天桥，双点轰击可分别选层。
 
-[上海百联 ZX](https://hecrereed.github.io/tactical-protocol/?map=zx) 取材于南京东路创趣场，按对战需要重排动线。A 在 1F 首发中庭，B 在 3F 模型工坊，C 在 6F 天幕剧场，D 在 B1 扭蛋街。两侧扶梯贯通七层，3F、5F 连桥交叉。小地图跟随所在楼层，战术图可独立选层。
+[华为练秋湖](https://hecrereed.github.io/tactical-protocol/?map=lianqiu) 参考[华为园区导览图](https://e.huawei.com/marketingcloud/pep/asset/20000001/Material/a30ef6db34a6498d9f3a856eab37ebfa/M3T1A669N1172496567271170099/%E4%B8%8A%E6%B5%B7%E5%8D%8E%E4%B8%BA%E7%BB%83%E7%A7%8B%E6%B9%96%E7%A0%94%E5%8F%91%E4%B8%AD%E5%BF%83-%E5%9C%B0%E5%9B%BEto%20G2.pdf#page=2)，按 5v5 压缩楼距。西路过彩虹桥，进 A 红豆庭院。东路沿浅滩，进 B 水镇。橙线标记环湖轨道，白点标记八站。红色车厢停在原地，可作掩体。
+
+![华为练秋湖彩虹桥与钟楼](assets/maps/lianqiu.jpg)
+
+[上海百联 ZX](https://hecrereed.github.io/tactical-protocol/?map=zx) 靠扶梯换层。1F 不设包点。AI 分守 B1 扭蛋街 A、3F 模型工坊 B、6F 天幕剧场 C 和两侧梯口。蓝线标出的同层枪线依次长 42、42、36 米。小地图随楼层切换，战术图可选层。
 
 ![上海百联 ZX 中庭和连桥](docs/screenshots/shanghai-zx.png)
 
@@ -17,7 +21,7 @@
 | 主武器、副武器、近战 | 1、2、3 |
 | 购买、出售本轮所购物品、提前开局 | B、商店右键、Enter |
 | 使用技能、终极技能 | C / Q / E、X |
-| 捡枪、回收装置、百联 ZX 直梯往返 1F 和 6F | 靠近按 F |
+| 捡枪、回收装置 | 靠近按 F |
 | 安放或拆除 Spike、扶起倒地队友 | 按住 F |
 | 丢枪、放下 Spike | G、Shift + G |
 | 赠枪、求枪 | 购买页先选队友，左键主武器赠枪，右键求枪。接收方需空出主武器栏 |
@@ -87,7 +91,7 @@ npm run simulate
 | --- | --- |
 | `main.js`、`state.js`、`game.js` | 游戏循环、共享状态、经济与回合 |
 | `training.js`、`rescue.js`、`matchStats.js` | 靶场、救援与赛后统计 |
-| `mapData.js`、`map.js`、`zx.js`、`zxScenery.js`、`floorPlan.js`、`scenery.js`、`skyline.js`、`landmarks.js` | 地图布局、碰撞与导航、场景建模 |
+| `mapData.js`、`map.js`、`lianqiu.js`、`campusScenery.js`、`zx.js`、`zxScenery.js`、`floorPlan.js`、`scenery.js`、`skyline.js`、`landmarks.js` | 地图布局、碰撞与导航、场景建模 |
 | `player.js`、`viewMotion.js`、`combat.js`、`bots.js`、`radio.js` | 输入、武器、命中和 AI |
 | `agentCatalog.js`、`abilities.js`、`flight.js`、`groundUtility.js`、`agentMechanics.js` | 角色配置、施法、资源与持续效果 |
 | `models.js`、`abilityVisuals.js`、`effects.js`、`hud.js` | 模型、技能特效、商店与战术界面 |

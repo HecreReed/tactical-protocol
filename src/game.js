@@ -8,11 +8,11 @@ import { V3, dist2d, rand, pick, clamp } from './utils.js';
 import { ECONOMY, AGENT_LIST, AGENTS, WIDE, L_ARMOR_COST, L_ARMOR_HP, H_ARMOR_COST, H_ARMOR_HP } from './config.js';
 import { recallUtility } from './abilityRuntime.js';
 import { reclaimGekkoGlobule } from './agentMechanics.js';
-import { eyePos, losBlocked, makeEnt, makeWeapon, buildBody, resetBody } from './combat.js';
+import { eyePos, losBlocked, rayWalls, makeEnt, makeWeapon, buildBody, resetBody } from './combat.js';
 import { initAbilities, roundRefill } from './abilities.js';
 import { initBotAI, resetBotRound } from './bots.js';
 import { advanceAction, stopAction, PLANT_SECONDS, DEFUSE_SECONDS } from './objective.js';
-import { levelAt,liftAt,takeLift,inSite, atNavGoal, dropPosition } from './map.js';
+import { sameFloor,inSite, atNavGoal, dropPosition } from './map.js';
 import { removeMesh, clearRoundFX, explosionFX, addMesh, addBarriers, removeBarriers, removeDrop, spawnDrop } from './effects.js';
 import { buildViewModel, switchSlot } from './player.js';
 import { sfx } from './audio.js';
@@ -239,10 +239,18 @@ export function onNoise(pos, ent, audible=true){
   if(!audible) return;
   const m = G.match;
   if(!m || !ent) return;
+  const layered=G.map?.data?.levels;
+  if(layered && m.phase==='buy')return;
   const other = ent.team === 'ally' ? 'enemy' : 'ally';
   let heard = false;
   for(const e of G.ents){
     if(e.team !== other || !e.alive) continue;
+    if(layered && !sameFloor(e.pos,pos)){
+      // 中庭能传声，楼板隔开的脚步不能给出敌人位置。
+      const ear=eyePos(e),direction=V3(pos.x,pos.y+.55,pos.z).sub(ear);
+      const range=direction.length();
+      if(range>=45 || rayWalls(ear,direction.normalize(),range)<range-.01)continue;
+    }
     if(dist2d(e.pos, pos) < 45){
       heard = true;
       if(e.ai) e.ai.pendingContact = {kind:'sound',pos:pos.clone(),sourceId:ent.id};
@@ -280,6 +288,7 @@ function onDeath(victim, killer){
   if(killer && killer !== victim){
     for(const e of G.ents){
       if(e.team !== victim.team || !e.alive || e.isPlayer || !e.ai) continue;
+      if(G.map.data?.levels && !sameFloor(e.pos,victim.pos))continue;
       if(dist2d(e.pos, victim.pos) < 28){
         e.ai.pendingContact = {kind:'sound',pos:victim.pos.clone(),sourceId:killer.id};
         if(['push','advance','stage','post','hold'].includes(e.ai.state) && dist2d(e.pos,victim.pos)<18) e.ai.state = 'hunt';
@@ -490,18 +499,6 @@ function playerInteract(p, dt){
     }
   }
 
-  if(!tip && !p.channel && ['live','planted','buy'].includes(m.phase)){
-    const dest=liftAt(p.pos);
-    if(dest){
-      const floor=levelAt(dest.y);
-      tip='[F] 直梯 · '+floor.label+' '+floor.name;
-      if(G.pickupPressed && takeLift(p,dest)){
-        sfx.teleport(dest);
-        G.hooks.hudMsg?.(floor.label+' · '+floor.name);
-        tip=null;
-      }
-    }
-  }
   if(m.phase==='end') tip = null;
   G.hooks.interactTip?.(tip, p.channel, p.channel==='plant' ? m.spike.prog/PLANT_SECONDS : m.spike.defProg/DEFUSE_SECONDS);
 }

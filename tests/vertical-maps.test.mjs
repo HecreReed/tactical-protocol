@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { G } from '../src/state.js';
 import { V3 } from '../src/utils.js';
 import { moveEntity, rayWalls } from '../src/combat.js';
-import { MAPS, inSite, liftAt, takeLift, tacticalPoint, pathClear, dropPosition, buildColliders, buildNav, findPath, navDistance, snapToNav } from '../src/map.js';
+import { MAPS, inSite, tacticalPoint, pathClear, dropPosition, buildColliders, buildNav, findPath, navDistance, snapToNav } from '../src/map.js';
 
-const NEW_IDS=['chongqing','meridian','orchid','iceberg','ballast','solstice','cloudline','zx'];
+const NEW_IDS=['chongqing','meridian','lianqiu','iceberg','ballast','solstice','cloudline','zx'];
 
 function point3(raw){
   if(Array.isArray(raw))return V3(raw[0],raw[2]??0,raw[1]);
@@ -30,7 +30,7 @@ function tacticalPoints(md){
   return out;
 }
 
-test('catalog includes Chongqing, Shanghai ZX and six original arenas',()=>{
+test('catalog includes eight arenas with two Shanghai maps',()=>{
   assert.equal(MAPS.length,NEW_IDS.length);
   assert.deepEqual(Object.keys(MAPS.find(m=>m.id==='meridian').sites),['A','B','C','D']);
   assert.deepEqual(NEW_IDS.filter(id=>!MAPS.some(map=>map.id===id)),[]);
@@ -119,6 +119,22 @@ test('every stair has a clear approach and can be climbed without jumping',()=>{
   }
 });
 
+test('ZX gives each defending bot a clear start on its assigned floor before the first frame',()=>{
+  const md=MAPS.find(m=>m.id==='zx');
+  install(md);
+  const spawns=md.spawns.def;
+  assert.deepEqual(spawns.map(p=>p[2]),[0,12,24,20,8]);
+  for(const [i,spawn] of spawns.entries()){
+    const from=point3(spawn),post=point3(md.defPostList[i]);
+    assert.equal(from.y,post.y);
+    assert.ok(from.distanceTo(post)<=4);
+    assert.equal(dropPosition(from).y,from.y);
+    const walker={pos:from.clone(),vel:V3()};
+    moveEntity(walker,1/60);
+    assert.ok(walker.pos.distanceTo(from)<.01);
+  }
+});
+
 test('ZX distinguishes stacked objectives and rejects targets over the open atrium',()=>{
   const md=MAPS.find(m=>m.id==='zx');
   install(md);
@@ -133,7 +149,8 @@ test('ZX distinguishes stacked objectives and rejects targets over the open atri
     }
   }
   for(const [i,{y}] of md.levels.entries())assert.equal(tacticalPoint(-11,-11,i).y,y);
-  assert.equal(tacticalPoint(0,0,6),null);
+  assert.equal(tacticalPoint(-5,0,6),null);
+  assert.equal(tacticalPoint(0,0,6).y,24);
   assert.equal(tacticalPoint(0,0,3).y,12);
   assert.equal(tacticalPoint(0,0,5).y,20);
   assert.equal(tacticalPoint(0,0,1).y,4.25);
@@ -142,8 +159,8 @@ test('ZX distinguishes stacked objectives and rejects targets over the open atri
   assert.equal(pathClear(V3(-9,13.1,0),V3(9,13.1,0)),true);
 });
 
-test('ZX connects every landing without the express lifts and supports downhill travel',()=>{
-  const md={...MAPS.find(m=>m.id==='zx'),lifts:[]};
+test('ZX connects every landing by stairs and supports downhill travel',()=>{
+  const md=MAPS.find(m=>m.id==='zx');
   install(md);
   G.map.data=md;
   const street=point3(md.spawns.atk[0]);
@@ -160,23 +177,61 @@ test('ZX connects every landing without the express lifts and supports downhill 
   }
 });
 
-test('ZX express lifts require a valid landing and respect barriers and cooldowns',()=>{
+test('ZX has no plant area on 1F and no vertical shortcuts in navigation',()=>{
   const md=MAPS.find(m=>m.id==='zx');
-  install(md);G.map.data=md;
-  for(const {x,z,from,to} of md.lifts){
-    const p={pos:V3(x,from,z),vel:V3(5,0,3)};
-    const dest=liftAt(p.pos);
-    assert.equal(dest.y,to);
-    assert.equal(liftAt(p.pos.clone().setY(12)),null);
-    assert.equal(liftAt(p.pos.clone().setX(x+2)),null);
-    G.dynColliders=[{min:V3(x-1,to,z-1),max:V3(x+1,to+2,z+1)}];
-    assert.equal(takeLift(p,dest),false);
-    G.dynColliders=[];
-    assert.equal(takeLift(p,dest),true);
-    assert.equal(p.vel.length(),0);
-    assert.equal(takeLift(p,liftAt(p.pos)),false);
-    G.now+=2;
-    assert.equal(takeLift(p,liftAt(p.pos)),true);
-    assert.equal(p.pos.y,from);
+  const {wps,edges}=install(md);
+  Object.assign(G.map,{data:md,sites:md.sites});
+  assert.deepEqual(Object.keys(md.sites),['A','B','C']);
+  assert.deepEqual(Object.values(md.sites).map(s=>s.plant[2]),[0,12,24]);
+  assert.equal(inSite(V3(0,4.25,-2)),null);
+  for(const [i,w] of wps.entries()){
+    if(Math.abs(w.y-5.1)<.6)assert.equal(inSite(w.clone().setY(w.y-1.1)),null);
+    for(const j of edges[i])assert.ok(Math.abs(w.y-wps[j].y)<.63);
   }
+});
+
+test('ZX has walkable firing lanes on all three objective floors',()=>{
+  const md=MAPS.find(m=>m.id==='zx');
+  install(md);
+  assert.deepEqual(md.sightlines.map(l=>l.from[2]),[0,12,24]);
+  for(const {name,from,to} of md.sightlines){
+    for(const [start,end] of [[from,to],[to,from]]){
+      const a=point3(start),b=point3(end),length=a.distanceTo(b);
+      assert.ok(length>=36);
+      const dir=b.clone().sub(a).normalize();
+      for(const offset of [-.65,0,.65]){
+        const side=V3(-dir.z*offset,0,dir.x*offset);
+        for(const h of [1.18,1.64]){
+          const eye=a.clone().add(side).setY(a.y+h);
+          assert.equal(rayWalls(eye,dir,length),length,name+' line of fire');
+        }
+        const e={pos:a.clone().add(side),vel:dir.clone().multiplyScalar(5)};
+        for(let i=0;i<length*12;i++)moveEntity(e,1/60);
+        assert.ok(e.pos.distanceTo(b.clone().add(side))<.1,name+' walk '+e.pos.toArray());
+      }
+    }
+  }
+});
+
+test('Lianqiu tram cover, shallow crossing and rainbow bridge use the same layout',()=>{
+  const md=MAPS.find(m=>m.id==='lianqiu');
+  install(md);
+  Object.assign(G.map,{data:md,sites:md.sites});
+  assert.equal(new Set(md.campus.stations.map(([name])=>name)).size,8);
+  for(const [x,z] of md.campus.trams){
+    assert.ok(rayWalls(V3(x,1.6,z+4),V3(0,0,-1),7)<3);
+  }
+  for(const level of [0,1])assert.equal(tacticalPoint(-24,0,level).y,level*3);
+  const walk=(x,y,z,dx,dz,d)=>{
+    const ent={pos:V3(x,y,z),vel:V3(dx*5,0,dz*5)};
+    for(let i=0;i<12*d;i++)moveEntity(ent,1/60);
+    assert.ok(ent.pos.distanceTo(V3(x+dx*d,y,z+dz*d))<.05,ent.pos.toArray().join(','));
+  };
+  walk(-24,0,4,0,-1,16);
+  walk(-37,3,1.45,1,0,21);
+  walk(28,0,14,0,-1,28);
+  walk(22,0,1,1,0,11);
+  assert.equal(rayWalls(V3(53,1.6,14),V3(0,0,-1),38),38);
+  assert.equal(inSite(V3(-38,0,-22)),'A');
+  assert.equal(inSite(V3(38,0,-18)),'B');
 });

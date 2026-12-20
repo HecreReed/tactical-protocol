@@ -1,3 +1,4 @@
+import {lianqiu} from './lianqiu.js';
 import {shanghaiZX} from './zx.js';
 const MAPS=[];
 
@@ -306,7 +307,7 @@ function site(rect,plant,stage,entry,retake,...holds){
   return {rect,plant,stage,entry,retake,holds};
 }
 function arena({id,name,desc,colors,rooms,lanes,targets,innerWalls=[],roofs=[],platforms,
-  bridges,steps,crates,levels,lifts,tunnels=[],attack=[0,56],defense=[0,-56],gates=[44,-13]}){
+  bridges,steps,crates,levels,campus,sightlines=[],defenseSpawns,supportPosts=[],postLooks={},tunnels=[],attack=[0,56],defense=[0,-56],gates=[44,-13]}){
   const [top,mid,bot,sun,accent]=colors;
   const sky={top,mid,bot,fog:0xacc4cf,fogFar:245,sun,sunPos:[-45,65,21],hemi:[0xe4ecff,0x585560]};
   const sites={},stages={},smokePoints={},chokes={},atkHolds={},defPostList=[];
@@ -316,20 +317,21 @@ function arena({id,name,desc,colors,rooms,lanes,targets,innerWalls=[],roofs=[],p
     chokes[key]=entry;
     smokePoints[key]=[entry,retake];
     atkHolds[key]=holds.map((p,i)=>({p,look:i===1?entry:retake}));
-    defPostList.push({p:holds[0],look:entry});
+    defPostList.push({p:holds[0],look:postLooks[key]??entry});
   }
   const keys=Object.keys(sites);
+  defPostList.push(...supportPosts);
   for(let i=0;defPostList.length<5;i++){
     const key=keys[i%keys.length];
     defPostList.push({p:targets[key].holds[1+Math.floor(i/keys.length)],look:chokes[key]});
   }
   const squad=([x,z,...height])=>[0,-4,4,-8,8].map(dx=>[x+dx,z+Number(Math.abs(dx)>5),...height]);
-  const spawns={atk:squad(attack),atkYaw:0,def:squad(defense),defYaw:Math.PI};
+  const spawns={atk:squad(attack),atkYaw:0,def:defenseSpawns??squad(defense),defYaw:Math.PI};
   const barriers=gates.map((z,i)=>({rect:[-69,z-1,69,z+1],side:i?'def':'atk'}));
   const corridors=lanes.map(([width,...path])=>corridor(path,width));
   const stairs=steps.map(([x1,z1,x2,z2,dir,h,base=0,rails=false])=>({x1,z1,x2,z2,dir,h,base,rails}));
   MAPS.push({...makeMap({id,name,desc,sky,accent,wallTone:0xb8ccdb,rooms,corridors,innerWalls,roofs,
-    platforms,bridges,stairs,crates,spawns,sites,stages,chokes,smokePoints,atkHolds,defPostList,barriers}),levels,lifts,tunnels});
+    platforms,bridges,stairs,crates,spawns,sites,stages,chokes,smokePoints,atkHolds,defPostList,barriers}),levels,tunnels,sightlines,campus});
 }
 
 // 外环连近点，内环高架通往纵深双点。中央空井迫使队伍分流。
@@ -368,38 +370,7 @@ arena({
     [-43,-29,2.5,2,1],[10,16,2,2,1],[-10,16,2,2,1],[4,11,1.8,1,1,3],[-23,23,2,2,1],[21,13,2,1,0]],
 });
 
-// 兰庭由两座尺度不同的院落组成。西路绕过戏楼，东路穿过有顶长廊。
-arena({
-  id:'orchid',name:'兰庭',desc:'西院短巷近战，东院隔廊对枪。穿过戏楼可从侧门进点，也能沿屋脊截回防。',
-  colors:['#2876c1','#8cd4ff','#ffefcf',0xffe4bc,0xffb244],
-  attack:[-10,53],defense:[14,-50],gates:[40,-12],
-  rooms:[[-29,43,10,59],[-3,-57,29,-45],[-49,-34,-23,-13],[18,-44,47,-19],
-    [-38,8,-16,28],[-13,-10,14,18],[21,7,40,18],[-45,-10,-32,2],[-7,-33,8,-10]],
-  lanes:[
-    [3,[-22,48],[-22,24]],[3,[-4,48],[-4,32],[6,32],[6,12]],
-    [3,[4,50],[34,50],[34,13]],[2.5,[-33,11],[-33,4],[-41,4],[-41,-17]],
-    [2.5,[-20,10],[-20,-6],[-29,-6],[-29,-19]],
-    [3,[-26,16],[-10,16]],[2.5,[-20,-4],[1,-4]],[3,[10,13],[24,13]],
-    [3,[30,9],[30,-22]],[2.5,[35,14],[46,14],[46,-13],[42,-13],[42,-23]],
-    [3,[0,-6],[0,-22]],[2.5,[-27,-27],[21,-27]],
-    [3,[-38,-31],[-38,-48],[4,-48]],[3,[1,-31],[1,-48]],
-    [3,[26,-42],[26,-48]],[2.5,[8,-5],[21,-5],[21,-22]],
-  ],
-  targets:{
-    A:site([23,-40,43,-24],[34,-32],[30,11],[30,-19],[26,-42],[41,-37,2.2],[25,-32],[38,-26]),
-    B:site([-46,-30,-28,-16],[-36,-23],[-37,-4],[-41,-13],[-38,-32],[-27,-29,1.4],[-44,-20],[-32,-17]),
-  },
-  innerWalls:[...house(-10,-7,10,12,4.2,{s:[-3,3],n:[3,8],w:[-5,-1],e:[2,7]}),
-    [-3,2,3,4,3.5],[-34,15,-26,20,4.5],[-43,-26,-40,-21,3],
-    [-35,-20,-30,-19,2.5],[28,-37,29,-28,3.8],[33,-29,39,-28,3.5],[32,28,37,29,3]],
-  roofs:[[-10,-7,10,12,4.2],[27,-17,33,3,3.9],[-34,15,-26,20,4.5],[-45,-8,-36,0,3.7]],
-  platforms:[[38,-44,47,-34,2.2],[-30,-34,-23,-26,1.4],[-38,23,-29,28,1.2]],
-  bridges:[[-6,-24,7,-20,2.8]],
-  steps:[[-6,-20,-2,-13,'-z',2.8],[3,-31,7,-24,'+z',2.8],
-    [33,-41,38,-37,'+x',2.2],[-34,-32,-30,-28,'+x',1.4],[-29,24,-25,28,'-x',1.2]],
-  crates:[[-39,-17,1.7,1,0],[-33,-27,1.6,2,0],[34,-34.5,2,2,0],[23,-25,2,1,0],[43,-30,2.2,1,0],
-    [-6,9,2,1,0],[7,-2,1.7,2,0],[-17,18,1.6,1,0],[25,10,2,2,0],[31,-8,1.5,1,0],[-3,-27,1.8,1,0]],
-});
+arena(lianqiu(site,house));
 
 // 雪谷的两个纵桥分别跨越运冰道。B 的安放区在两侧楼梯之间。
 arena({

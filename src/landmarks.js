@@ -62,16 +62,6 @@ export function landmarks(id,{part,lit,solid,plaque,rnd}){
     part(-36,10.6,-27,7,2.6,2.9,0xbc5135);
     for(let i=0;i<12;i++)part(-39.25+i*.58,10.6,-25.52,.12,2.6,.12,0xe48852);
   }
-  if(id==='orchid'){
-    for(const [x,z] of [[-30,17],[16,-16],[16,26]]){
-      cyl(x,7,z,1.15,6,0x593436);
-      for(let i=0;i<16;i++){
-        const a=i*2.4,r=1+3*rnd();
-        part(x+Math.sin(a)*r,10+rnd()*2,z+Math.cos(a)*r,4,3,4,
-          [0xfba7af,0xe5708e,0xffd0be][i%3],a,.14,solid,globe);
-      }
-    }
-  }
   if(id==='cloudline')skyport({part,lit,solid,plaque,rnd,cyl,globe,hoop,ring,navy,brass,ice,white});
 }
 

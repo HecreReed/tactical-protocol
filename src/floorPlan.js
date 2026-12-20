@@ -12,6 +12,11 @@ export function floorPlan(g,map,level,preview=false){
   for(const [x,z,size,,,base] of map.crates){
     if(Math.abs(y-base)<.5 && (!preview||z<20))g.fillRect(x-size/2,z-size/2,size,size);
   }
+  for(const {from:[x,z,h],to:[r,b]} of map.sightlines){
+    if(h!==y)continue;
+    g.fillStyle='#82e6ff5e';
+    g.fillRect(x-.5,z-.5,r-x+1,b-z+1);
+  }
   for(const s of map.stairs){
     const up=y===s.base;
     if(!up && y!==s.base+s.h)continue;
@@ -21,11 +26,6 @@ export function floorPlan(g,map,level,preview=false){
     const x=(s.x1+s.x2)/2;
     g.fillText(up?'+':'–',x,-2.5);
     g.fillText((s.dir==='+z')===up?'↓':'↑',x,2.5);
-  }
-  for(const lift of map.lifts){
-    if(y!==lift.from && y!==lift.to)continue;
-    g.fillStyle='#76fff4';g.fillRect(lift.x-2,lift.z-2,4,4);
-    g.font='bold 3.5px monospace';g.fillStyle='#09212d';g.fillText('F',lift.x,lift.z);
   }
   for(const [key,site] of Object.entries(map.sites)){
     const [x,z,h]=site.plant;
@@ -37,17 +37,17 @@ export function floorPlan(g,map,level,preview=false){
     g.fillStyle='#baffed';g.font='bold 5px sans-serif';
     g.fillText(level.label+'  /  '+level.name,0,-41);
     g.font='bold 3.6px sans-serif';
-    g.fillStyle='#ffda90';g.fillText('A 1F    B 3F    C 6F    D B1',0,-34);
+    g.fillStyle='#ffda90';g.fillText('A  B1     B  3F     C  6F',0,-34);
     g.fillStyle='#afc5dc';g.font='3.3px sans-serif';
-    g.fillText('＋上行    − 下行    F 直梯',0,-27);
+    g.fillText('＋ 上行     − 下行     箭头指示走向',0,-27);
   }
   g.restore();
 }
 
 export function previewFloors(g,map){
   g.save();
-  for(const [i,site] of Object.values(map.sites).entries()){
-    const level=map.levels[Math.round(site.plant[2]/4)];
+  const floors=[map.levels[1],...Object.values(map.sites).map(site=>map.levels[Math.round(site.plant[2]/4)])];
+  for(const [i,level] of floors.entries()){
     g.save();g.translate(i%2?34:-34,i>=2?39:-29);
     floorPlan(g,map,level,true);
     g.font='bold 5px sans-serif';g.textAlign='center';g.fillStyle='#acf0ff';

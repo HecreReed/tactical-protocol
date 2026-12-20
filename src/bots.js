@@ -2,7 +2,7 @@ import {canAssist,reviveTick} from './rescue.js';
 import { G } from './state.js';
 import { V3, rayAABB, dist2d, yawTo, pitchTo, angDiff, clamp, rand, pick, gauss, deg, dirFromYawPitch } from './utils.js';
 import { canDamage,overdriveActive,fireOverdrive,curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyePos, losBlocked, updateBodyPose, rayWalls } from './combat.js';
-import { liftAt,takeLift,sameFloor, findPath, inSite, nearestWp, pathClear, snapToNav, navDistance, atNavGoal } from './map.js';
+import { sameFloor, findPath, inSite, nearestWp, pathClear, snapToNav, navDistance, atNavGoal } from './map.js';
 import { useAbility, botCast } from './abilities.js';
 import { removeDrop } from './effects.js';
 import { sfx } from './audio.js';
@@ -203,8 +203,6 @@ function setPath(bot, dest, alternate=false){
   return true;
 }
 
-const isLiftEdge=(a,b)=>b && Math.abs(a.y-b.y)>1 && a.x===b.x && a.z===b.z;
-
 function lookaheadTarget(bot, path, pathI){
   const maxSteps = 8, maxD = 7;
   const from = V3(bot.pos.x, bot.pos.y + 1.1, bot.pos.z);  // 转为路点 y 语义
@@ -227,7 +225,7 @@ function followPath(bot, dt, sprint=true){
   const a = bot.ai;
   if(a.pathI >= a.path.length){ bot.vel.x *= .8; bot.vel.z *= .8; return true; }
   // 如果紧贴第一个路径点则直接推进
-  if(a.pathI===0 && a.path.length>0 && !isLiftEdge(a.path[0],a.path[1]) && waypointDistance(bot.pos, a.path[0]) < .55) a.pathI++;
+  if(a.pathI===0 && a.path.length>0 && waypointDistance(bot.pos, a.path[0]) < .55) a.pathI++;
   // 到达最终节点附近：减速并标记到达
   if(a.pathI >= a.path.length - 1 && a.goal && atNavGoal(bot.pos, a.goal, 1.1)){
     bot.vel.x *= .35; bot.vel.z *= .35; return true;
@@ -238,15 +236,6 @@ function followPath(bot, dt, sprint=true){
     const cur = a.path[a.pathI], nxt = a.path[a.pathI+1];
     const dx = nxt.x - cur.x, dz = nxt.z - cur.z;
     const len2 = dx*dx + dz*dz;
-    if(isLiftEdge(cur,nxt)){
-      const dest=liftAt(bot.pos);
-      if(dest && Math.abs(dest.y+1.1-nxt.y)<.01){
-        if(takeLift(bot,dest)){sfx.teleport(dest);a.pathI++;continue;}
-        bot.vel.x=bot.vel.z=0;
-        return false;
-      }
-      break;
-    }
     if(len2 < 1e-4){ a.pathI++; continue; }
     const t = ((bot.pos.x - cur.x)*dx + (bot.pos.z - cur.z)*dz) / len2;
     // 贴墙转弯时探测半径可能擦到台阶。到达节点就沿相邻边走，避免原地反复瞄准脚下。
@@ -575,7 +564,7 @@ function genericBotAbilities(bot, context){
     (G.now-bot.ai.lastSeenAt<3?bot.ai.lastSeenPos:null) || bot.ai.goal || bot.pos;
   for(const key of ['x','e','q','c']){
     const slot=bot.ab[key],ability=slot?.def;
-    if(!ability || ['heal','rez','smokeSky','jettTailwind','reynaDevour','reynaDismiss','toxicSmoke','toxicWall','hotHands','cloveRevive'].includes(ability.type))continue;
+    if(!ability || ['vyseArcRose','heal','rez','smokeSky','jettTailwind','reynaDevour','reynaDismiss','toxicSmoke','toxicWall','hotHands','cloveRevive'].includes(ability.type))continue;
     if(key==='x'&&bot.ult<AGENTS[bot.agent].ultCost)continue;
     if(key!=='x' && slot.n<=0)continue;
     let should=false;
@@ -654,8 +643,10 @@ export function botAbilities(bot){
       break;
     }
     case 'killjoy': case 'cypher': case 'deadlock': case 'veto': case 'vyse':
+      // 弧光玫瑰会自行引爆，开局预放会闪到守点队员。
+      if(bot.agent==='vyse' && t && sameFloor(bot.pos,t.pos) && dist2d(bot.pos,t.pos)<18 && cast('e',t.pos,t))return;
       if(post && !inCombat){
-        const keys={killjoy:['e','q','c'],cypher:['c','e'],deadlock:['q','e'],veto:['e'],vyse:['q','e']};
+        const keys={killjoy:['e','q','c'],cypher:['c','e'],deadlock:['q','e'],veto:['e'],vyse:['q']};
         const approach=a.holdLook||point;
         const goal=bot.pos.clone().lerp(approach,Math.min(1,4/Math.max(1,bot.pos.distanceTo(approach))));
         bot.yaw=yawTo(bot.pos,approach);
@@ -1299,6 +1290,17 @@ function thinkAttack(bot){
   }
 }
 
+// 多层地图一次阵亡只调一人补位。优先机动队员，其次是距离最近的空闲守卫。
+function respondToCall(bot,call){
+  if(call.responder==null){
+    const free=G.ents.filter(e=>e.ai && e.alive && sideOf(e)==='def' &&
+      !e.channel && !e.ai.target && !e.ai.rotated && e.ai.state!=='rally');
+    const cost=e=>navDistance(e.pos,call.pos)+(e.ai.teamRole==='rotator'?0:20);
+    call.responder=free.sort((a,b)=>cost(a)-cost(b))[0]?.id;
+  }
+  return call.responder===bot.id;
+}
+
 function thinkDefend(bot){
   const a = bot.ai, m = G.match, sp = m.spike;
 
@@ -1351,7 +1353,9 @@ function thinkDefend(bot){
     return;
   }
   if(a.state==='hunt'){
-    if(dist2d(bot.pos, a.lastSeenPos) > 38){ a.state='post'; }
+    if(G.map.data?.levels && !sameFloor(bot.pos,a.lastSeenPos)){
+      a.state='post';a.hold=null;
+    }else if(dist2d(bot.pos, a.lastSeenPos) > 38){ a.state='post'; }
     else {
       a.goal = a.lastSeenPos.clone();
       if(needRepath(bot, a.goal)) setPath(bot, a.goal);
@@ -1363,8 +1367,10 @@ function thinkDefend(bot){
   const rotationRole = a.teamRole==='rotator' || a.teamRole==='support' || a.teamRole==='info';
   const memoryConfidence = a.contactMemory?.confidence || 0;
   const defendersAlive = G.ents.filter(e=>e.alive&&sideOf(e)==='def').length;
-  if(m.rotateCall && G.now < m.rotateCall.until && !a.rotated &&
-     (rotationRole || memoryConfidence>.74 || (m.rotateCall.strength>=1&&defendersAlive<=3))){
+  const call=m.rotateCall;
+  if(call && G.now<call.until && !a.rotated && (G.map.data?.levels
+      ? respondToCall(bot,call)
+      : rotationRole || memoryConfidence>.74 || (call.strength>=1&&defendersAlive<=3))){
     a.rotated = true;
     a.hold = m.rotateCall.pos.clone();
     a.holdLook = null;
@@ -1377,7 +1383,9 @@ function thinkDefend(bot){
     a.repositioned = true;
     const posts = G.map.defPostList;
     if(posts.length > 1){
-      const p = posts[(a.role + 1) % posts.length];
+      const localSite=G.map.data?.levels && G.map.siteKeys.find(key=>
+        sameFloor(bot.pos,{y:G.map.sites[key].plant[2]}));
+      const p=localSite?G.map.atkHolds[localSite][1]:posts[(a.role+1)%posts.length];
       a.hold = tacticalPos(p);
       a.holdLook = V3(p.look[0],p.look[2] ?? 1.5,p.look[1]);
       a.state='post'; a.goal = a.hold;
@@ -1389,6 +1397,7 @@ function thinkDefend(bot){
   const c = a.contactMemory;
   const contactEstimate = estimatedContact(bot,c);
   if(c && contactEstimate && c.confidence>.42 && G.now-c.observedAt<4 && a.hold &&
+     (!G.map.data?.levels || sameFloor(contactEstimate,a.hold)) &&
      navDistance(contactEstimate,a.hold)>22 && G.now>(a.introtGate||0) && rotationRole){
     a.introtGate = G.now + 12;
     a.hold = tacticalPos(contactEstimate);
@@ -1537,7 +1546,8 @@ function navUpdate(bot, dt){
   if(a.path.length){
     arrived = followPath(bot, dt, sprint);
   } else if(a.goal){
-    moveDirect(bot, a.goal, dt, sprint);
+    if(a.state==='post' && atNavGoal(bot.pos,a.goal))arrived=true;
+    else moveDirect(bot, a.goal, dt, sprint);
   } else {
     arrived = true;
   }
