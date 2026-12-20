@@ -76,6 +76,13 @@ for(const [id,agent] of Object.entries(AGENTS))for(const [key,def] of Object.ent
       assert.ok(type==='vectorLift'?foe.pos.y>1:foe.pos.distanceTo(prev)>.1);
     }
     advance(3);
+    if(type==='chamberRendezvous'){
+      assert.equal(p.abCd.e,0);
+      G.now+=31;updateDeployables(0);
+      assert.ok(canRecast(p,type));
+      useAbility(p,'e');
+      assert.equal(p.abCd.e,G.now+30);
+    }
     if(key==='e' && def.cd && type!=='gekkoDizzy'){
       assert.ok(p.abCd.e>G.now);
       G.now=p.abCd.e;
@@ -159,4 +166,96 @@ test('Miks alternate pulse heals instead of stunning',()=>{
   assert.ok(confirmCast(true));
   assert.equal(mate.hp,90);
   assert.equal(foe.dazeUntil,0);
+});
+
+import {applyDamage,fireShot,fireOverdrive} from '../src/combat.js';
+import {assistBot,findTarget,initBotAI} from '../src/bots.js';
+import {recallUtility} from '../src/abilityRuntime.js';
+import {V3} from '../src/utils.js';
+
+test('independent Crosscut, Interceptor, Rendezvous recall and finite Sky Smoke',()=>{
+  let {p}=setup('veto');
+  useAbility(p,'c');useAbility(p,'e');
+  assert.equal(p.abCd.e,50);
+  G.now=50;updateDeployables(0);
+  assert.ok(canRecast(p,'vetoCrosscut'));
+  const dest=p.abilityState.vetoAnchor.pos.clone();
+  useAbility(p,'c');
+  assert.ok(p.pos.equals(dest));
+  ({p}=setup('chamber'));
+  useAbility(p,'e');
+  G.now+=33;
+  assert.ok(recallUtility(G.utilities,p.abilityState.rendezvous.node.id,p.id));
+  assert.equal(p.abCd.e,G.now+30);
+  assert.equal(canRecast(p,'chamberRendezvous'),false);
+  ({p}=setup('brimstone'));
+  for(let i=0;i<3;i++)assert.ok(useAbility(p,'e'));
+  G.now+=60;updateDeployables(0);
+  assert.equal(p.ab.e.n,0);
+  assert.equal(p.abCd.e,0);
+});
+
+test('immune and shielded targets do not produce headshot markers',()=>{
+  const {p,foe,mate}=setup('neon');
+  p.isPlayer=true;let hits=0;G.hooks.hitmarker=()=>hits++;
+  initBotAI(mate,1);mate.pos.x=0;mate.pos.z=1;
+  const shoot=()=>fireShot(p,V3(0,0,-1),p.weapons.secondary.def,0);
+  foe.abilityState.dismissUntil=12;shoot();
+  assert.equal(findTarget(mate),null);
+  foe.abilityState.dismissUntil=0;
+  foe.abilityState.duel={target:mate,until:16};shoot();
+  assert.equal(applyDamage(foe,20,p,'test','h'),'immune');
+  delete foe.abilityState.duel;
+  foe.agent='iso';foe.abilityState.isoShield=true;shoot();
+  assert.equal(foe.hp,100);assert.equal(hits,0);
+  useAbility(p,'x');fireOverdrive(p,V3(0,0,-1));
+  assert.equal(foe.hp,46);assert.equal(hits,1);
+  assert.equal(p.resources.energy,98);
+});
+
+test('AI can revive downed K/O and respects the three second channel',()=>{
+  const {p,mate,foe}=setup('kayo');foe.alive=false;
+  initBotAI(mate,2);
+  useAbility(p,'x');applyDamage(p,500,foe,'test','b');
+  assert.equal(p.channel,'downed');
+  for(let i=0;i<179;i++){G.now+=1/60;assert.ok(assistBot(mate,1/60));}
+  assert.equal(p.channel,'downed');
+  assistBot(mate,1/60);assert.equal(p.hp,100);assert.equal(p.channel,null);assert.equal(mate.channel,null);
+});
+
+test('shooting a friendly captive free cancels Annihilation',()=>{
+  const {p,foe,mate}=setup('deadlock');
+  useAbility(p,'x');
+  mate.team=foe.team;mate.pos.set(0,0,-2);
+  assert.equal(foe.channel,'cocoon');
+  for(let i=0;i<5;i++)fireShot(mate,V3(0,0,-1),mate.weapons.secondary.def,0);
+  assert.equal(foe.channel,null);
+  advance(7.2);assert.equal(foe.hp,100);
+});
+
+test('Fade decay recovers without undoing real damage',()=>{
+  const {p,foe}=setup('fade');
+  useAbility(p,'x');assert.equal(foe.hp,75);
+  applyDamage(foe,12,p,'test','b');
+  advance(4.1);assert.equal(foe.hp,88);
+});
+
+for(const id of ['fade','harbor'])test(id+' cone excludes upper deck, rear, cover and immune targets',()=>{
+  for(const variant of ['above','behind','immune','cover']){
+    const {p,foe}=setup(id);
+    if(variant==='above')foe.pos.y=3;
+    if(variant==='behind')foe.pos.z=2;
+    if(variant==='immune'){foe.agent='veto';foe.abilityState.evolutionUntil=30;}
+    if(variant==='cover')G.colliders=[{min:V3(-1,0,-4),max:V3(1,3,-3)}];
+    useAbility(p,'x');
+    assert.deepEqual([foe.flashUntil,foe.dazeUntil,foe.revealedUntil,foe.hp],[0,0,0,100],variant);
+  }
+});
+
+test('moving shield cannot cross thin cover between frames',()=>{
+  const {p}=setup('iso');
+  G.colliders=[{min:V3(1,0,-3.07),max:V3(2,3,-3)}];
+  useAbility(p,'c');updateFX(1);
+  assert.ok(G.smokes[0].pos.z>=-3);
+  assert.equal(G.smokes[0].velocity,null);
 });

@@ -181,8 +181,8 @@ export function isDebuffImmune(ent,now){
   return ent.agent==='veto'&&now<(ent.abilityState?.evolutionUntil||0);
 }
 
-export function placeReturnAnchor(ent,key,until){
-  ent.abilityState[`${key}Anchor`]={pos:clonePoint(ent.pos),until};
+export function placeReturnAnchor(ent,key,until,pos=ent.pos){
+  ent.abilityState[`${key}Anchor`]={pos:clonePoint(pos),until};
 }
 
 export function returnToLightAnchor(ent,key,now){

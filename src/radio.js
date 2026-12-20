@@ -7,7 +7,7 @@ function availableMate(e){
 // 只有参赛玩家可以下令。阵亡后以观战队友的位置为集结中心。
 export function commandSource(){
   const {player:p,match:m}=G;
-  if(!p || G.observer || G.paused || G.buyOpen || G.menuOpen || G.controlMode || G.smokeMode ||
+  if(!p || m?.training || G.observer || G.paused || G.buyOpen || G.menuOpen || G.controlMode || G.smokeMode ||
      p.channel==='downed' || !['buy','live','planted'].includes(m?.phase))return null;
   if(p.alive)return p;
   return availableMate(G.observerTarget)?G.observerTarget:G.ents.find(availableMate)??null;

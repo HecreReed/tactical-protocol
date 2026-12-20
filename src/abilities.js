@@ -1,11 +1,11 @@
-import {castGate,castMirror} from './groundUtility.js';
+import {castGate,castMirror,markAnchor} from './groundUtility.js';
 import { aimLaunch,LAUNCH, makeProjectile, stepFlight, isBolt } from './flight.js';
 import * as THREE from 'three';
 import { G } from './state.js';
 import { V3, dirFromYawPitch, dist2d, yawTo, deg, rand, angDiff, clamp, gauss } from './utils.js';
 import { AGENTS } from './config.js';
-import { screenWall,deployNode, castFX, gravityFX, healingFX, spawnSmoke, spawnZone, spawnWall, targetRing, teleportFX, flashFX, spawnTurret, spawnTrap, spawnDevice, suppressFX, explosionFX, tracer, removeMesh, attachProjectileVisual, updateProjectileVisual, removeProjectileVisual } from './effects.js';
-import { resetBody, eyePos, rayWalls, traceRay, makeWeapon, applyDamage, killEnt, hitSpheres, losBlocked } from './combat.js';
+import { bindCocoon,screenWall,deployNode, castFX, gravityFX, healingFX, spawnSmoke, spawnZone, spawnWall, targetRing, teleportFX, flashFX, spawnTurret, spawnTrap, spawnDevice, suppressFX, explosionFX, tracer, removeMesh, attachProjectileVisual, updateProjectileVisual, removeProjectileVisual } from './effects.js';
+import { canDamage,resetBody, eyePos, rayWalls, traceRay, makeWeapon, applyDamage, killEnt, hitSpheres, losBlocked } from './combat.js';
 import { inAnyOpen, colQuery, dropPosition, groundAt, sameFloor } from './map.js';
 import { sfx } from './audio.js';
 import { raySphere } from './utils.js';
@@ -66,7 +66,7 @@ export function smokePoint(ent){
 // ---------- 闪光 ----------
 export function popFlash(point, owner, enemiesOnly=false){
   flashFX(point);
-  sfx.flashPop(G.player? point.distanceTo(G.player.pos):0);
+  sfx.flashPop(point);
   for(const e of G.ents){
     if(!e.alive || (enemiesOnly && e.team===owner.team)) continue;
     if(isDebuffImmune(e,G.now)) continue;
@@ -90,20 +90,33 @@ export function popFlash(point, owner, enemiesOnly=false){
   }
 }
 
+function affected(e,owner,point,range){
+  return e.alive && e.team!==owner?.team && !isDebuffImmune(e,G.now)
+    && sameFloor(e.pos,point) && dist2d(e.pos,point)<=range;
+}
+
+function decay(e,amount,duration){
+  const lost=Math.min(Math.max(0,e.hp-1),amount);
+  e.hp-=lost;
+  const a=e.abilityState;
+  a.decay=(a.decay||0)+lost;
+  a.decayUntil=Math.max(a.decayUntil||0,G.now+duration);
+}
+
 export function coneFlash(ent, dur=1.8){
   const look = dirFromYawPitch(ent.yaw, 0);
   for(const e of G.ents){
     if(!e.alive || e.team===ent.team || isDebuffImmune(e,G.now))continue;
     const to = V3(e.pos.x-ent.pos.x, 0, e.pos.z-ent.pos.z);
     const d = to.length();
-    if(d > 22) continue;
+    if(!sameFloor(e.pos,ent.pos) || d > 22) continue;
     to.normalize();
     if(look.dot(to) < .8) continue; // ~37° cone, 穿墙
     e.flashUntil = Math.max(e.flashUntil||0, G.now + dur*Math.max(.5,1-d/30));
     if(e.isPlayer) sfx.blinded();
     if(!e.isPlayer && e.ai) e.ai.target = null;
   }
-  sfx.flashPop(0);
+  sfx.flashPop(ent.pos);
 }
 
 // ---------- 侦查 ----------
@@ -127,7 +140,7 @@ export function revealArea(point, r, dur, team, visibleOnly=false){
       }
     }
   }
-  if(any && team === G.player?.team) sfx.reveal();
+  if(any && team === G.player?.team) sfx.reveal(point);
   return any;
 }
 
@@ -153,7 +166,7 @@ function shadowStep(ent, dist, throughWalls){
   ent.pos.copy(groundAt(tx,tz,ent.pos.y+.35));
   ent.vel.set(0,0,0);
   teleportFX(ent.pos.clone());
-  sfx.teleport(G.player? ent.pos.distanceTo(G.player.pos):0);
+  sfx.teleport(ent.pos);
   return true;
 }
 
@@ -176,38 +189,44 @@ function fireWall(ent){
     if(!inAnyOpen(p.x,p.z)) break;
     spawnZone('molly',p,1.3,6.5,32,ent).healOwner=true;
   }
-  sfx.molly(0);
+  sfx.molly(ent.pos);
 }
 
 // ---------- 震慑（Breach） ----------
-export function coneDaze(ent, range, dot, dur){
+export function coneDaze(ent, range, dot, dur, extra=null){
   const look = dirFromYawPitch(ent.yaw, 0);
   for(const e of G.ents){
     if(!e.alive || e.team === ent.team) continue;
     if(isDebuffImmune(e,G.now)) continue;
     const to = V3(e.pos.x-ent.pos.x, 0, e.pos.z-ent.pos.z);
     const d = to.length();
-    if(d > range) continue;
+    if(!sameFloor(e.pos,ent.pos) || d > range) continue;
     to.normalize();
-    if(d > 3 && look.dot(to) < dot) continue;  // 锥形，穿墙
+    if(look.dot(to) < dot)continue;
+    if(extra){
+      if(losBlocked(eyePos(ent),eyePos(e)))continue;
+      extra(e);
+    }
     e.dazeUntil = Math.max(e.dazeUntil||0, G.now + dur);
     e.slowUntil = Math.max(e.slowUntil||0, G.now + dur*.6);
     if(!e.isPlayer && e.ai){ e.ai.burstLeft = 0; }
   }
-  sfx.stun(0);
+  sfx.stun(ent.pos);
 }
 
 // ---------- 爆炸（Raze/KAY/O） ----------
 export function boomAt(pos, r, dmgNear, dmgFar, owner, name){
   explosionFX(pos);
-  sfx.nade(G.player ? pos.distanceTo(G.player.pos) : 0);
+  sfx.nade(pos);
   G.hooks.noise?.(pos, owner);   // 爆炸声情报：对方队伍据此判断动向（佯攻可拉动防守）
+  // 避免射线起点与承托面重合，导致同层爆炸被脚下的桥面挡住。
+  const origin=pos.clone();origin.y+=.035;
   for(const e of G.ents){
     if(!e.alive || (owner && e.team === owner.team)) continue;
     const d = e.pos.distanceTo(pos);
     if(d>r || Math.abs(e.pos.y-pos.y)>3.2) continue;
-    const delta=eyePos(e).sub(pos), len=delta.length();
-    if(rayWalls(pos,delta.normalize(),len)<len-.02) continue;
+    const delta=eyePos(e).sub(origin), len=delta.length();
+    if(rayWalls(origin,delta.normalize(),len)<len-.02) continue;
     const dmg = dmgFar + (dmgNear - dmgFar) * clamp(1 - d/r, 0, 1);
     applyDamage(e, Math.round(dmg), owner, name, 'b');
   }
@@ -230,14 +249,12 @@ export function clusterBoom(pos, owner){
 
 // ---------- 压制（KAY/O）：禁用技能 ----------
 export function popSuppress(point, r, dur, owner){
+  const floor=dropPosition(point);
   suppressFX(point);
   targetRing(dropPosition(point), r, 900, 0xb478ff);
-  sfx.suppress(G.player ? point.distanceTo(G.player.pos) : 0);
+  sfx.suppress(point);
   for(const e of G.ents){
-    if(!e.alive || (owner && e.team === owner.team)) continue;
-    if(isDebuffImmune(e,G.now)) continue;
-    if(dist2d(e.pos, point) > r) continue;
-
+    if(!affected(e,owner,floor,r))continue;
     e.suppressedUntil = Math.max(e.suppressedUntil||0, G.now + dur);
     if(e.isPlayer) G.hooks.hudMsg?.('你被压制了——技能暂时无法使用！');
   }
@@ -248,12 +265,10 @@ export function updateDeployables(dt){
   const ph = G.match?.phase;
   for(const ent of G.ents){
     tickAgentState(ent,G.now,dt);
+    const cove=ent.abilityState.harborCove;
+    if(cove && G.now>=cove.smoke.until)delete ent.abilityState.harborCove;
     if(ent.alive && ent.ab.e.n<ent.ab.e.def.max && ent.abCd.e>0 && G.now>=ent.abCd.e){
       ent.ab.e.n++;
-      const a=ent.abilityState;
-      delete a.rendezvous;
-      delete a.harborCove;
-      delete a[ent.agent+'Anchor'];
       ent.abCd.e=ent.ab.e.n<ent.ab.e.def.max && ent.ab.e.def.cd ? G.now+ent.ab.e.def.cd : 0;
     }
     if(!ent.alive || (ph!=='live' && ph!=='planted')) continue;
@@ -275,7 +290,7 @@ export function updateDeployables(dt){
     const te = V3(t.pos.x, t.pos.y+.75, t.pos.z);
     let best=null, bd=26;
     for(const e of G.ents){
-      if(!e.alive || e.team===t.team) continue;
+      if(!canDamage(e,t.owner) || e.team===t.team) continue;
       const d = dist2d(e.pos, t.pos);
       if(d < bd && !losBlocked(te, eyePos(e))){ bd = d; best = e; }
     }
@@ -286,7 +301,7 @@ export function updateDeployables(dt){
       if(G.now >= t.nextFire && Math.abs(angDiff(t.yaw, ty)) < .25){
         t.nextFire = G.now + .55;
         tracer(te, eyePos(best), 0xffd070);
-        sfx.shot('smg', G.player ? te.distanceTo(G.player.pos) : 0);
+        sfx.shot('smg',0,te);
         if(Math.random() < .78) applyDamage(best, 7, t.owner, '哨戒炮', 'b');
       }
     }
@@ -319,10 +334,10 @@ export function updateDeployables(dt){
     if(tr.type==='lockdown'){
       // 全域封锁：充能完毕后大范围禁锢敌人
       if(tr.armAt && G.now >= tr.armAt){
-        sfx.beamFire(G.player ? tr.pos.distanceTo(G.player.pos) : 0);
+        sfx.beamFire(tr.pos);
         for(const e of G.ents){
           if(!e.alive || e.team === tr.team) continue;
-          if(dist2d(e.pos, tr.pos) < tr.r){
+          if(affected(e,tr,tr.pos,tr.r)){
             e.slowUntil = Math.max(e.slowUntil||0, G.now + 7);
             e.suppressedUntil = Math.max(e.suppressedUntil||0, G.now + 7);
             e.revealedUntil = Math.max(e.revealedUntil||0, G.now + 4);
@@ -342,7 +357,7 @@ export function updateDeployables(dt){
       if(dist2d(e.pos, tr.pos) < trigR && Math.abs(e.pos.y - tr.pos.y) < 1.8){
         if(tr.type==='nano'){
           spawnZone('molly', tr.pos.clone(), 3, 4, 40, tr.owner);
-          sfx.molly(G.player ? tr.pos.distanceTo(G.player.pos) : 0);
+          sfx.molly(tr.pos);
         }else if(tr.owner.agent==='chamber'){
           spawnZone('slow',tr.pos.clone(),4,5.5,0,tr.owner);
         }else if(tr.owner.agent==='vyse'){
@@ -413,7 +428,7 @@ function finishAbility(ent, key, slot, used){
   if(slot.def.type==='chamberHeadhunter') return used;
   if(!used)return false;
   if(slot.def.type==='skyeRegrowth' && ent.resources.regrowth>0)return true;
-  if(key==='e' && slot.def.cd && !ent.abCd.e && slot.def.type!=='gekkoDizzy'){
+  if(key==='e' && slot.def.cd && !ent.abCd.e && !['gekkoDizzy','chamberRendezvous'].includes(slot.def.type)){
     ent.abCd.e=G.now+slot.def.cd;
   }
   return commitAbility(slot,true);
@@ -568,7 +583,7 @@ export function steerControlledUnit(owner, dt){
     }else{
       const end=victim?eyePos(victim):unit.pos.clone().addScaledVector(forward,rayWalls(unit.pos,forward,36));
       tracer(unit.pos,end,0x41eafe);
-      if(victim){victim.revealedUntil=G.now+4;sfx.reveal();}
+      if(victim){victim.revealedUntil=G.now+4;sfx.reveal(unit.pos);}
     }
   }
   if(G.mouse.rmb){ G.mouse.rmb=false; unit.until=G.now; endControl(G); }
@@ -598,7 +613,7 @@ export function performAbility(ent, key, slot, def, opts={}){
     const p=makeProjectile(ent,def.type,opts);
     G.projectiles.push(p);
     if(p.type==='glider')ent.abilityState.glider=p;
-    sfx.ability();
+    sfx.ability(ent.pos);
     return true;
   }
   switch(def.type){
@@ -606,7 +621,7 @@ export function performAbility(ent, key, slot, def, opts={}){
       const forward=dirFromYawPitch(ent.yaw,0);
       ent.vel.copy(forward).multiplyScalar(11);
       ent.vel.y=7.6;ent.grounded=false;ent.dashUntil=G.now+.25;
-      sfx.dash();break;
+      sfx.dash(ent.pos);break;
     }
     case 'vectorGravity': case 'vectorLift': {
       const lift=def.type==='vectorLift', radius=lift?7:4.5;
@@ -622,7 +637,7 @@ export function performAbility(ent, key, slot, def, opts={}){
             enemy.slowUntil=G.now+2;
           }else enemy.abilityState.tether={pos,until:G.now+1.6,pull:true};
         }
-        sfx.stun(G.player?G.player.pos.distanceTo(pos):0);
+        sfx.stun(pos);
       },def.type);
       break;
     }
@@ -638,11 +653,11 @@ export function performAbility(ent, key, slot, def, opts={}){
       const mv = V3(ent.vel.x,0,ent.vel.z);
       const dash = mv.lengthSq()>4 ? mv.normalize() : dir;
       ent.vel.x = dash.x*18; ent.vel.z = dash.z*18; ent.dashUntil=G.now+.28;
-      sfx.dash();
+      sfx.dash(ent.pos);
       break;
     }
     case 'updraft':
-      ent.vel.y = 11; ent.grounded = false; sfx.dash(); break;
+      ent.vel.y = 11; ent.grounded = false; sfx.dash(ent.pos); break;
     case 'smokeSky': {
       if(ent.isPlayer && ent.agent==='brimstone'){
         // Brimstone（原版炼狱式）：打开战术地图，点击地图选点投放，投放时才消耗
@@ -660,9 +675,9 @@ export function performAbility(ent, key, slot, def, opts={}){
       // bot / 非玩家：直接瞄点投放
       const p = aimPoint(ent, 60);
       targetRing(p, 4.5, 1200, 0xff4655, ent);
-      schedule(1.1, ()=>{ if(G.match?.phase==='live'||G.match?.phase==='planted') spawnSmoke(p, 4.5, 19,AGENTS[ent.agent].color); }, 'smoke');
+      schedule(1.1, ()=>{ if(G.match?.phase==='live'||G.match?.phase==='planted') spawnSmoke(p, 4.5, ent.agent==='brimstone'?19.25:15,AGENTS[ent.agent].color); }, 'smoke');
 
-      sfx.ability();
+      sfx.ability(ent.pos);
       break;
     }
     case 'orbital': {
@@ -685,7 +700,7 @@ export function performAbility(ent, key, slot, def, opts={}){
       else if(ent.isPlayer && !opts.alt){G.hooks.hudMsg?.('请瞄准队友，右键可自疗');used=false;break;}
       if(target.hp >= 100){ used = false; if(ent.isPlayer) sfx.deny(); break; }
       target.healQueue = Math.min(target.healQueue + 60, 100 - target.hp + 5);
-      sfx.heal();
+      sfx.heal(ent.pos);
       break;
     }
     case 'rez': {
@@ -701,7 +716,7 @@ export function performAbility(ent, key, slot, def, opts={}){
       t.alive = true; t.hp = 100; t.armor = 0;
       t.pos.copy(best.pos);
       reviveBody(t);
-      sfx.heal();
+      sfx.heal(ent.pos);
       G.hooks.hudMsg?.(`${ent.name} 复活了 ${t.name}`);
       break;
     }
@@ -715,14 +730,14 @@ export function performAbility(ent, key, slot, def, opts={}){
           ads:{}, vm:{x:.14,y:-.2,z:-.28,sc:.035,rot:[0.6,0,0]} },
         ammo:999, reserve:0, nextFire:0, reloadEnd:0, shots:0, lastShot:0,
       };
-      sfx.ultReady();
+      sfx.ultReady(ent.pos);
       break;
     // ---- 新技能 ----
     case 'firewall':
       fireWall(ent); break;
     case 'phoenixRunItBack':
       activateReturnAnchor(ent, G.now+10);
-      sfx.ultReady();
+      sfx.ultReady(ent.pos);
       if(ent.isPlayer) G.hooks.hudMsg?.('死亡或超时后回到起点');
       break;
     case 'paranoia':
@@ -741,11 +756,11 @@ export function performAbility(ent, key, slot, def, opts={}){
       break;
     case 'hunterUlt':
       ent.arrowUlt = 3;
-      sfx.ultReady();
+      sfx.ultReady(ent.pos);
       break;
     case 'sovaDrone': {
       spawnControlledScout(ent,'sova',8,7);
-      sfx.reveal();
+      sfx.reveal(ent.pos);
       break;
     }
     // ---- Raze ----
@@ -774,7 +789,7 @@ export function performAbility(ent, key, slot, def, opts={}){
     }
     case 'rocketUlt':
       ent.rocketUlt = 1;
-      sfx.ultReady();
+      sfx.ultReady(ent.pos);
       break;
     // ---- Killjoy/Cypher ----
     case 'turret': {
@@ -792,13 +807,13 @@ export function performAbility(ent, key, slot, def, opts={}){
         const phn = G.match?.phase;
         if(phn!=='live' && phn!=='planted') return;
         explosionFX(V3(p.x,p.y+.5,p.z));
-        sfx.nade(G.player ? p.distanceTo(G.player.pos) : 0);
+        sfx.nade(p);
         for(const e of G.ents){
           if(!e.alive || e.team===ent.team) continue;
           if(dist2d(e.pos, p) < 3.4 && sameFloor(e.pos,p)) applyDamage(e, 60, ent, '震荡爆破', 'b');
         }
       }, 'aftershock');
-      sfx.ability();
+      sfx.ability(ent.pos);
       break;
     }
     case 'wallFlash':
@@ -808,7 +823,7 @@ export function performAbility(ent, key, slot, def, opts={}){
       break;
     case 'bigStun':
       coneDaze(ent, 26, .55, 3.2);
-      sfx.ultReady();
+      sfx.ultReady(ent.pos);
       break;
     // ---- Viper ----
     case 'toxicSmoke': {
@@ -844,7 +859,7 @@ export function performAbility(ent, key, slot, def, opts={}){
       const p = aimPoint(ent, 45);
       spawnSmoke(p, 9, 26,0x73ee64);
       spawnZone('toxic', p, 8.5, 26, 6, ent);
-      sfx.ultReady();
+      sfx.ultReady(ent.pos);
       break;
     }
     // ---- KAY/O ----
@@ -856,7 +871,7 @@ export function performAbility(ent, key, slot, def, opts={}){
       popSuppress(V3(ent.pos.x,ent.pos.y+1,ent.pos.z),18,4,ent);
       ent.abilityState.nullCmdUntil=G.now+12;
       ent.stimUntil=G.now+12;
-      sfx.ultReady();
+      sfx.ultReady(ent.pos);
       break;
     }
     // ---- Reyna ----
@@ -864,7 +879,7 @@ export function performAbility(ent, key, slot, def, opts={}){
       const dir = dirFromYawPitch(ent.yaw, 0);
       const p = V3(ent.pos.x + dir.x*1.2, ent.pos.y, ent.pos.z + dir.z*1.2);
       spawnDevice('beacon', p, ent, { until: G.now + 10, r: 5.5 });
-      sfx.ability();
+      sfx.ability(ent.pos);
       break;
     }
     case 'boomBot': {
@@ -872,25 +887,25 @@ export function performAbility(ent, key, slot, def, opts={}){
       G.projectiles.push({ type:'boombot', owner:ent,
         pos:V3(ent.pos.x + dir.x*.8, ent.pos.y+.32, ent.pos.z + dir.z*.8),
         vel: dir.clone().multiplyScalar(6.5), born:G.now });
-      sfx.ability();
+      sfx.ability(ent.pos);
       break;
     }
     case 'alarmBot': {
       const p = aimPoint(ent, 8);
       spawnDevice('alarm', p, ent, { until: G.now + 90, r: 3.6 });
-      sfx.ability();
+      sfx.ability(ent.pos);
       break;
     }
     case 'lockdown': {
       const p = V3(ent.pos.x, ent.pos.y, ent.pos.z);
       spawnDevice('lockdown', p, ent, { until: G.now + 24, armAt: G.now + 8, r: 26 });
       if(ent.isPlayer) G.hooks.hudMsg?.('全域封锁启动：8 秒后大范围禁锢');
-      sfx.beamCharge(G.player ? p.distanceTo(G.player.pos) : 0);
+      sfx.beamCharge(p);
       break;
     }
     // ---- Cypher ----
     case 'cypherTrapwire': {
-      const p=aimPoint(ent,9); spawnTrap(p,ent.yaw,ent); sfx.ability(); break;
+      const p=aimPoint(ent,9); spawnTrap(p,ent.yaw,ent); sfx.ability(ent.pos); break;
     }
     case 'cypherCage': {
       const cage=ent.abilityState.cypherCage;
@@ -903,10 +918,10 @@ export function performAbility(ent, key, slot, def, opts={}){
       G.projectiles.push(unit); if(ent.isPlayer)beginControl(G,ent,unit,unit.until); break;
     }
     case 'cypherNeuralTheft': {
-      if(!canNeuralTheft(ent,G.corpses,G.now)){used=false;sfx.deny();break;}
+      if(!canNeuralTheft(ent,G.corpses,G.now)){used=false;if(ent.isPlayer)sfx.deny();break;}
       for(const e of G.ents) if(e.alive&&e.team!==ent.team) e.revealedUntil=Math.max(e.revealedUntil||0,G.now+2);
       schedule(2,()=>{for(const e of G.ents) if(e.alive&&e.team!==ent.team) e.revealedUntil=Math.max(e.revealedUntil||0,G.now+2);},'neural-theft');
-      sfx.reveal(); break;
+      sfx.reveal(ent.pos); break;
     }
     // ---- Reyna ----
     case 'reynaLeer': {
@@ -922,22 +937,22 @@ export function performAbility(ent, key, slot, def, opts={}){
       break;
     }
     case 'reynaDevour':
-      if(!consumeReynaSoul(ent,'devour',G.now)){used=false;sfx.deny();break;}
-      ent.healQueue=Math.max(ent.healQueue||0,100); ent.armor=Math.min(50,(ent.armor||0)+25); sfx.heal(); break;
+      if(!consumeReynaSoul(ent,'devour',G.now)){used=false;if(ent.isPlayer)sfx.deny();break;}
+      ent.healQueue=Math.max(ent.healQueue||0,100); ent.armor=Math.min(50,(ent.armor||0)+25); sfx.heal(ent.pos); break;
     case 'reynaDismiss':
-      if(!consumeReynaSoul(ent,'dismiss',G.now)){used=false;sfx.deny();break;}
-      ent.resistUntil=G.now+2; sfx.dash(); break;
+      if(!consumeReynaSoul(ent,'dismiss',G.now)){used=false;if(ent.isPlayer)sfx.deny();break;}
+      ent.resistUntil=G.now+2; sfx.dash(ent.pos); break;
     case 'reynaEmpress':
-      ent.empressUntil=G.now+30; ent.stimUntil=G.now+30; sfx.ultReady(); break;
+      ent.empressUntil=G.now+30; ent.stimUntil=G.now+30; sfx.ultReady(ent.pos); break;
     // ---- Skye ----
     case 'skyeRegrowth':
-      if(!applySkyeRegrowth(ent,G.ents.filter(e=>e.alive && e.pos.distanceTo(ent.pos)<=16 && !losBlocked(eyePos(ent),eyePos(e))),1.5)){used=false;sfx.deny();break;} sfx.heal(); break;
-    case 'skyeTrailblazer': spawnControlledScout(ent,'trailblazer',6,8); sfx.ability(); break;
+      if(!applySkyeRegrowth(ent,G.ents.filter(e=>e.alive && e.pos.distanceTo(ent.pos)<=16 && !losBlocked(eyePos(ent),eyePos(e))),1.5)){used=false;if(ent.isPlayer)sfx.deny();break;} sfx.heal(ent.pos); break;
+    case 'skyeTrailblazer': spawnControlledScout(ent,'trailblazer',6,8); sfx.ability(ent.pos); break;
     case 'skyeSeekers': {
       const foes=G.ents.filter(e=>e.alive&&e.team!==ent.team).sort((a,b)=>dist2d(a.pos,ent.pos)-dist2d(b.pos,ent.pos)).slice(0,3);
       if(!foes.length){used=false;break;}
       for(const foe of foes)spawnControlledScout(ent,'seeker',6,9).target=foe;
-      sfx.reveal(); break;
+      sfx.reveal(ent.pos); break;
     }
     // ---- Neon ----
     case 'neonFastLane': {
@@ -946,11 +961,11 @@ export function performAbility(ent, key, slot, def, opts={}){
     }
     case 'neonHighGear':
       if(ent.abilityState.neonSprinting) ent.abilityState.neonSprinting=false;
-      else if(!startNeonSprint(ent)){used=false;sfx.deny();break;} used=false; sfx.dash(); break;
-    case 'neonOverdrive': ent.abilityState.overdriveUntil=G.now+20; ent.resources.energy=100; sfx.ultReady(); break;
+      else if(!startNeonSprint(ent)){used=false;if(ent.isPlayer)sfx.deny();break;} used=false; sfx.dash(ent.pos); break;
+    case 'neonOverdrive': ent.abilityState.overdriveUntil=G.now+20; ent.resources.energy=100; sfx.ultReady(ent.pos); break;
     // ---- Harbor ----
     case 'harborStormSurge': {
-      const p=aimPoint(ent,24); targetRing(p,4,900,0x3fa8a0,ent); schedule(.9,()=>{spawnZone('slow',p,4,5,0,ent);for(const e of G.ents)if(e.team!==ent.team&&e.alive&&dist2d(e.pos,p)<4)e.flashUntil=G.now+2;},'storm-surge'); break;
+      const p=aimPoint(ent,24); targetRing(p,4,900,0x3fa8a0,ent); schedule(.9,()=>{spawnZone('slow',p,4,5,0,ent);for(const e of G.ents)if(affected(e,ent,p,4))e.flashUntil=G.now+2;},'storm-surge'); break;
     }
     case 'harborHighTide': screenWall(wallPath(ent,12,2.2),12,0x13c8bf);break;
     case 'harborCove': {
@@ -959,11 +974,12 @@ export function performAbility(ent, key, slot, def, opts={}){
       if(cove&&!cove.shielded){cove.shielded=true;cove.utility=registerUtility(G.utilities,{type:'cove-shield',team:ent.team,ownerId:ent.id,hp:500,pos:cove.pos,radius:3.8,until:Math.min(G.now+12,cove.smoke.until),blocksBullets:true});used=false;break;}
       if(cove){used=false;break;} const p=aimPoint(ent,30); ent.abilityState.harborCove={pos:p,smoke:spawnSmoke(p,3.8,15,0x3aeed9),shielded:false}; break;
     }
-    case 'harborReckoning': coneDaze(ent,32,.65,3); for(const e of G.ents)if(e.team!==ent.team&&e.alive&&dist2d(e.pos,ent.pos)<32)e.flashUntil=G.now+2; break;
+    case 'harborReckoning':
+      coneDaze(ent,32,.65,3,e=>{e.flashUntil=Math.max(e.flashUntil,G.now+2);});break;
     // ---- Fade ----
-    case 'fadeProwler': spawnControlledScout(ent,'prowler',6,8); sfx.reveal(); break;
+    case 'fadeProwler': spawnControlledScout(ent,'prowler',6,8); sfx.reveal(ent.pos); break;
     case 'fadeSeize': {
-      const p=aimPoint(ent,22); targetRing(p,4.5,700,0x6a5acd,ent); schedule(.7,()=>{for(const e of G.ents)if(e.team!==ent.team&&e.alive&&dist2d(e.pos,p)<4.5){e.slowUntil=G.now+5;e.abilityState.tether={pos:p,until:G.now+5};e.hp=Math.min(e.hp,75);}},'fade-seize');break;
+      const p=aimPoint(ent,22); targetRing(p,4.5,700,0x6a5acd,ent); schedule(.7,()=>{for(const e of G.ents)if(affected(e,ent,p,4.5)){e.slowUntil=G.now+5;e.abilityState.tether={pos:p,until:G.now+5};decay(e,25,5);}},'fade-seize');break;
     }
     case 'fadeHaunt': {
       const p=aimPoint(ent,30);p.y+=1.5;
@@ -971,17 +987,36 @@ export function performAbility(ent, key, slot, def, opts={}){
       schedule(.45,()=>{
         if(!node.active)return;
         revealArea(p,16,4,ent.team,true);
-        for(const e of G.ents)if(e.team!==ent.team&&e.alive&&dist2d(e.pos,p)<16&&!losBlocked(p,eyePos(e)))e.abilityState.terrorTrailUntil=G.now+6;
+        for(const e of G.ents)if(affected(e,ent,p,16)&&!losBlocked(p,eyePos(e)))e.abilityState.terrorTrailUntil=G.now+6;
       },'haunt');break;
     }
-    case 'fadeNightfall': coneDaze(ent,30,.45,4); for(const e of G.ents)if(e.team!==ent.team&&e.alive&&dist2d(e.pos,ent.pos)<30){e.revealedUntil=G.now+4;e.hp=Math.min(e.hp,75);} break;
+    case 'fadeNightfall':
+      coneDaze(ent,30,.45,4,e=>{
+        e.revealedUntil=Math.max(e.revealedUntil,G.now+4);
+        decay(e,25,4);
+      });break;
     // ---- Deadlock ----
     case 'deadlockSensor': {const p=aimPoint(ent,10);spawnDevice('alarm',p,ent,{until:G.now+90,r:5});break;}
     case 'deadlockBarrier': {const dir=dirFromYawPitch(ent.yaw,0);const p=groundAt(ent.pos.x+dir.x*4,ent.pos.z+dir.z*4,ent.pos.y+.3);used=spawnWall(p,ent.yaw+(opts.rotation||0),30).length>0;break;}
     case 'deadlockAnnihilation': {
       const target=visibleTarget(ent,eyePos(ent),24,dirFromYawPitch(ent.yaw,ent.pitch),.91);
-      if(!target){used=false;break;} target.abilityState.cocoon={owner:ent,until:G.now+7};target.slowUntil=G.now+7;target.suppressedUntil=G.now+7;
-      schedule(7,()=>{if(target.alive&&target.abilityState.cocoon)applyDamage(target,999,ent,'Annihilation','b');},'annihilation');break;
+      if(!target || target.channel==='downed' || target.abilityState.cocoon ||
+         !canDamage(target,ent) || isDebuffImmune(target,G.now)){used=false;break;}
+      G.hooks.stopChannel?.(target);
+      if(target.isPlayer){
+        G.hooks.releaseInput?.(true);
+        if(G.castMode)cancelCast();
+        if(G.controlMode)endControl(G);
+        if(G.smokeMode?.ring)removeMesh(G.smokeMode.ring);
+        G.smokeMode=null;
+      }
+      target.channel='cocoon';
+      const node=bindCocoon(target,ent);
+      schedule(7,()=>{
+        if(!node.active || target.abilityState.cocoon!==node)return;
+        removeUtility(G.utilities,node,'timeout');
+        if(target.alive)applyDamage(target,999,ent,'Annihilation','b');
+      },'annihilation');break;
     }
     // ---- Chamber ----
     case 'chamberTrademark': {const p=aimPoint(ent,10);spawnDevice('alarm',p,ent,{until:G.now+90,r:4});break;}
@@ -993,39 +1028,51 @@ export function performAbility(ent, key, slot, def, opts={}){
       break;
     }
     case 'chamberRendezvous':
-      if(ent.abilityState.rendezvous?.active){if(!useRendezvous(ent,G.now)){used=false;break;}used=false;sfx.teleport(0);}else{const p=aimPoint(ent,8);placeRendezvous(ent,p);targetRing(p,1,600,0xd8b45a,ent);}break;
+      if(ent.abilityState.rendezvous?.active){
+        useRendezvous(ent);
+        removeUtility(G.utilities,ent.abilityState.rendezvous.node,'teleport');
+        ent.vel.set(0,0,0);
+        used=false;
+        sfx.teleport(ent.pos);
+      }else{
+        const p=aimPoint(ent,8);
+        placeRendezvous(ent,p);
+        markAnchor(ent,'rendezvous');
+        targetRing(p,1,600,0xd8b45a,ent);
+      }
+      break;
     case 'chamberTourDeForce': {
       const w={id:'tourdeforce',def:{name:'Tour De Force',cat:'sniper',mag:5,res:0,fi:.9,rl:0,alt:false,pellets:1,dmg:{0:{h:255,b:150,l:120}},spread:{base:.15,mv:2.5,bloom:2},recoil:{perShot:40,cap:220,wander:3,decay:20},ads:{fov:18,spread:.05,mv:.4,recoil:.5,scope:true},vm:{x:.18,y:-.14,z:-.49,sc:.06,rot:[0,0,.02]}},ammo:5,reserve:0,nextFire:0,reloadEnd:0,shots:0,lastShot:0};
       if(ent.weapons.tour?.ammo>0) used=false;
       else ent.weapons.tour=w;
       ent.slot='tour'; ent.scopeToggle=false;
       if(ent.isPlayer) G.hooks.rebuildViewModel?.();
-      sfx.ultReady();break;
+      sfx.ultReady(ent.pos);break;
     }
     // ---- Astra ----
     case 'astraGravity': case 'astraNova': case 'astraNebula': {
       let star=ent.resources.placedStars.find(s=>s.active);
       if(!star) star=placeAstraStar(ent,aimPoint(ent,45));
-      if(!star||!consumeAstraStar(ent,star.id,def.type)){used=false;sfx.deny();break;}
+      if(!star||!consumeAstraStar(ent,star.id,def.type)){used=false;if(ent.isPlayer)sfx.deny();break;}
       const p=dropPosition(star.pos);
-      if(def.type==='astraGravity'){spawnZone('slow',p,5,4,0,ent);for(const e of G.ents)if(e.team!==ent.team&&e.alive&&dist2d(e.pos,p)<5)e.abilityState.tether={pos:p,until:G.now+4,pull:true};}
-      else if(def.type==='astraNova')schedule(.8,()=>{for(const e of G.ents)if(e.team!==ent.team&&e.alive&&dist2d(e.pos,p)<5){e.dazeUntil=G.now+3;e.slowUntil=G.now+3;}},'nova-pulse');
+      if(def.type==='astraGravity'){spawnZone('slow',p,5,4,0,ent);for(const e of G.ents)if(affected(e,ent,p,5))e.abilityState.tether={pos:p,until:G.now+4,pull:true};}
+      else if(def.type==='astraNova')schedule(.8,()=>{for(const e of G.ents)if(affected(e,ent,p,5)){e.dazeUntil=G.now+3;e.slowUntil=G.now+3;}},'nova-pulse');
       else spawnSmoke(p,4.5,14.25,0xa071ed);
       break;
     }
     case 'astraDivide': {
       const center=aimPoint(ent,34),side=dirFromYawPitch(ent.yaw+Math.PI/2,0);
       screenWall([-1,1].map(k=>center.clone().addScaledVector(side,k*40)),18,0x995af4,true);
-      sfx.ultReady();break;
+      sfx.ultReady(ent.pos);break;
     }
     // ---- Clove ----
     case 'clovePickMeUp':
-      if(G.now>(ent.abilityState.pickMeUpUntil||0)){used=false;sfx.deny();break;}ent.hp=Math.min(100,ent.hp+50);ent.stimUntil=G.now+8;break;
+      if(G.now>(ent.abilityState.pickMeUpUntil||0)){used=false;if(ent.isPlayer)sfx.deny();break;}ent.hp=Math.min(100,ent.hp+50);ent.stimUntil=G.now+8;break;
     case 'cloveRuse': {const p=opts.points?.[0]||aimPoint(ent,45);spawnSmoke(p,4.5,13.5,0xd78dff);break;}
     case 'cloveRevive':
       if(ent.alive || !ent.abilityState.cloveReviveUntil || !activateCloveRevive(ent,G.now)){used=false;break;}
       ent.abilityState.cloveProveUntil=G.now+12;
-      reviveBody(ent);sfx.ultReady();break;
+      reviveBody(ent);sfx.ultReady(ent.pos);break;
     // ---- Gekko ----
     case 'gekkoWingman': {const unit=spawnControlledScout(ent,'wingman',7,7);unit.onFinish=()=>leaveGlobule(ent,unit,'q');break;}
     case 'gekkoDizzy': {const unit=spawnControlledScout(ent,'dizzy',5,5);unit.nextPing=G.now+.4;unit.onFinish=()=>leaveGlobule(ent,unit,'e');break;}
@@ -1034,19 +1081,19 @@ export function performAbility(ent, key, slot, def, opts={}){
     case 'isoContingency': {
       const dir=dirFromYawPitch(ent.yaw,0),center=ent.pos.clone().addScaledVector(dir,1.8);
       const side=V3(-dir.z,0,dir.x);
-      screenWall([-1,1].map(k=>center.clone().addScaledVector(side,k*2.7)),5,0x8654ff,true,dir.multiplyScalar(3.6));
+      used=screenWall([-1,1].map(k=>center.clone().addScaledVector(side,k*2.7)),5,0x8654ff,true,dir.multiplyScalar(3.6)).length>0;
       break;
     }
-    case 'isoUndercut': {const look=dirFromYawPitch(ent.yaw,0);for(const e of G.ents){if(!e.alive||e.team===ent.team)continue;const to=V3(e.pos.x-ent.pos.x,0,e.pos.z-ent.pos.z),d=to.length();if(d<24&&look.dot(to.normalize())>.75&&!isDebuffImmune(e,G.now))e.abilityState.vulnerableUntil=G.now+5;}break;}
+    case 'isoUndercut': {const look=dirFromYawPitch(ent.yaw,0);for(const e of G.ents){if(!e.alive||e.team===ent.team||!sameFloor(e.pos,ent.pos))continue;const to=V3(e.pos.x-ent.pos.x,0,e.pos.z-ent.pos.z),d=to.length();if(d<24&&look.dot(to.normalize())>.75&&!isDebuffImmune(e,G.now))e.abilityState.vulnerableUntil=G.now+5;}break;}
     case 'isoDoubleTap': ent.abilityState.doubleTapUntil=G.now+12;if(ent.isPlayer)G.hooks.hudMsg?.('击杀敌人可获得护盾');break;
-    case 'isoKillContract': {const target=visibleTarget(ent,eyePos(ent),38,dirFromYawPitch(ent.yaw,ent.pitch),.85);if(!target){used=false;break;}ent.abilityState.duel={target,until:G.now+15};target.abilityState.duel={target:ent,until:G.now+15};target.revealedUntil=G.now+15;sfx.ultReady();break;}
+    case 'isoKillContract': {const target=visibleTarget(ent,eyePos(ent),38,dirFromYawPitch(ent.yaw,ent.pitch),.85);if(!target||!canDamage(target,ent)||target.channel==='downed'||target.abilityState.duel){used=false;break;}ent.abilityState.duel={target,until:G.now+15};target.abilityState.duel={target:ent,until:G.now+15};target.revealedUntil=G.now+15;sfx.ultReady(ent.pos);break;}
     // ---- Miks ----
     case 'miksPulse': {
-      const p=aimPoint(ent,22);if(opts.alt){for(const e of G.ents)if(e.alive&&e.team===ent.team&&dist2d(e.pos,p)<5)e.hp=Math.min(100,e.hp+35);}else for(const e of G.ents)if(e.alive&&e.team!==ent.team&&dist2d(e.pos,p)<5&&!isDebuffImmune(e,G.now)){e.dazeUntil=G.now+3;e.slowUntil=G.now+3;}break;
+      const p=aimPoint(ent,22);if(opts.alt){for(const e of G.ents)if(e.alive&&e.team===ent.team&&sameFloor(e.pos,p)&&dist2d(e.pos,p)<5)e.hp=Math.min(100,e.hp+35);}else for(const e of G.ents)if(affected(e,ent,p,5)){e.dazeUntil=G.now+3;e.slowUntil=G.now+3;}break;
     }
-    case 'miksHarmonize': {const hit=traceRay(eyePos(ent),dirFromYawPitch(ent.yaw,ent.pitch),14,ent);harmonizePair(ent,hit.ent?.team===ent.team?hit.ent:ent,G.now);sfx.ability();break;}
+    case 'miksHarmonize': {const hit=traceRay(eyePos(ent),dirFromYawPitch(ent.yaw,ent.pitch),14,ent);harmonizePair(ent,hit.ent?.team===ent.team?hit.ent:ent,G.now);sfx.ability(ent.pos);break;}
     case 'miksWaveform': {if(ent.isPlayer){G.hooks.openSmokeMap?.(ent,key);used=false;}else{const p=aimPoint(ent,50);spawnSmoke(p,4.5,15,0x64eddd);}break;}
-    case 'miksBassquake': {const look=dirFromYawPitch(ent.yaw,0);for(const e of G.ents){if(!e.alive||e.team===ent.team)continue;const to=V3(e.pos.x-ent.pos.x,0,e.pos.z-ent.pos.z),d=to.length();if(d<28&&look.dot(to.normalize())>.55&&!isDebuffImmune(e,G.now)){e.slowUntil=G.now+5;e.dazeUntil=G.now+2;e.vel.addScaledVector(to,8);}}break;}
+    case 'miksBassquake': {const look=dirFromYawPitch(ent.yaw,0);for(const e of G.ents){if(!e.alive||e.team===ent.team||!sameFloor(e.pos,ent.pos))continue;const to=V3(e.pos.x-ent.pos.x,0,e.pos.z-ent.pos.z),d=to.length();if(d<28&&look.dot(to.normalize())>.55&&!isDebuffImmune(e,G.now)){e.slowUntil=G.now+5;e.dazeUntil=G.now+2;e.vel.addScaledVector(to,8);}}break;}
     // ---- Tejo ----
     case 'tejoDrone': spawnControlledScout(ent,'tejo',8,7);break;
     case 'tejoSalvo': {
@@ -1064,13 +1111,26 @@ export function performAbility(ent, key, slot, def, opts={}){
     case 'tejoArmageddon': {const dir=dirFromYawPitch(ent.yaw,0);for(let i=1;i<=6;i++){const p=groundAt(ent.pos.x+dir.x*i*5,ent.pos.z+dir.z*i*5,ent.pos.y+.3);schedule(i*.45,()=>castOrbital(ent,p),'armageddon');}break;}
     // ---- Veto ----
     case 'vetoCrosscut':
-      if(ent.abilityState.vetoAnchor){if(!returnToLightAnchor(ent,'veto',G.now)){used=false;break;}used=false;sfx.teleport(0);}else{const p=aimPoint(ent,14),old=ent.pos;ent.pos=p;placeReturnAnchor(ent,'veto',G.now+45);ent.pos=old;targetRing(p,1,600,0x55b77a,ent);}break;
+      if(ent.abilityState.vetoAnchor){
+        const node=ent.abilityState.vetoAnchor.node;
+        if(!returnToLightAnchor(ent,'veto',G.now)){used=false;break;}
+        removeUtility(G.utilities,node,'teleport');
+        ent.vel.set(0,0,0);
+        used=false;
+        sfx.teleport(ent.pos);
+      }else{
+        const p=aimPoint(ent,14);
+        placeReturnAnchor(ent,'veto',G.now+45,p);
+        markAnchor(ent,'vetoAnchor');
+        targetRing(p,1,600,0x55b77a,ent);
+      }
+      break;
     case 'vetoInterceptor': {
       const p=aimPoint(ent,9);p.y+=.2;
       deployNode('interceptor',p,ent,45,100,{radius:8,recallable:true});
       targetRing(p,8,800,0x55b77a,ent);break;
     }
-    case 'vetoEvolution': ent.abilityState.evolutionUntil=G.now+15;ent.stimUntil=G.now+15;ent.healQueue=100;sfx.ultReady();break;
+    case 'vetoEvolution': ent.abilityState.evolutionUntil=G.now+15;ent.stimUntil=G.now+15;ent.healQueue=100;sfx.ultReady(ent.pos);break;
     // ---- Vyse ----
     case 'vyseShear': {const p=aimPoint(ent,10);spawnTrap(p,ent.yaw,ent);break;}
     case 'vyseArcRose': {
@@ -1078,28 +1138,40 @@ export function performAbility(ent, key, slot, def, opts={}){
       const node=deployNode('arc-rose',p,ent,.85,20);
       schedule(.75,()=>{if(node.active)popFlash(p,ent);},'arc-rose');break;
     }
-    case 'vyseSteelGarden': for(const e of G.ents)if(e.alive&&e.team!==ent.team&&dist2d(e.pos,ent.pos)<28&&!isDebuffImmune(e,G.now))e.abilityState.primaryDisabledUntil=G.now+8;break;
+    case 'vyseSteelGarden': for(const e of G.ents)if(affected(e,ent,ent.pos,28))e.abilityState.primaryDisabledUntil=G.now+8;break;
     // ---- Waylay ----
     case 'waylayLightspeed': {const dir=dirFromYawPitch(ent.yaw,0),mv=V3(ent.vel.x,0,ent.vel.z);const dash=mv.lengthSq()>2?mv.normalize():dir;ent.vel.x=dash.x*20;ent.vel.z=dash.z*20;ent.dashUntil=G.now+.35;break;}
     case 'waylayRefract':
-      if(ent.abilityState.waylayAnchor){if(!returnToLightAnchor(ent,'waylay',G.now)){used=false;break;}ent.resistUntil=G.now+.5;used=false;sfx.teleport(0);}else{placeReturnAnchor(ent,'waylay',G.now+12);if(ent.isPlayer)G.hooks.hudMsg?.('再次按 E 返回锚点');}break;
+      if(ent.abilityState.waylayAnchor){
+        const node=ent.abilityState.waylayAnchor.node;
+        if(!returnToLightAnchor(ent,'waylay',G.now)){used=false;break;}
+        removeUtility(G.utilities,node,'teleport');
+        ent.resistUntil=G.now+.5;
+        ent.vel.set(0,0,0);
+        used=false;
+        sfx.teleport(ent.pos);
+      }else{
+        placeReturnAnchor(ent,'waylay',G.now+12);
+        markAnchor(ent,'waylayAnchor');
+        if(ent.isPlayer)G.hooks.hudMsg?.('再次按 E 返回锚点');
+      }
+      break;
     case 'waylayConvergent': ent.stimUntil=G.now+10;coneDaze(ent,26,.6,3);break;
     // ---- Yoru ----
     case 'yoruFakeout': return castMirror(ent,opts.alt,popFlash);
     case 'yoruGatecrash': return castGate(ent,opts.alt);
-    case 'yoruDrift': ent.abilityState.dismissUntil=G.now+8;ent.abilityState.driftUntil=G.now+8;ent.speedMul=1.25;sfx.ultReady();break;
+    case 'yoruDrift': ent.abilityState.dismissUntil=G.now+8;ent.abilityState.driftUntil=G.now+8;ent.speedMul=1.25;sfx.ultReady(ent.pos);break;
   }
   return used;
 }
 
 function castOrbital(ent, p){
   targetRing(p, 5.5, 2600);
-  const pd = G.player ? p.distanceTo(G.player.pos) : 0;
-  sfx.beamCharge(pd);
+  sfx.beamCharge(p);
   schedule(2.5, ()=>{
     if(!G.match || G.match.phase==='end' || G.match.phase==='over') return;
     spawnZone('orbital', p, 5.5, 3.2, 260, ent);
-    sfx.beamFire(pd);
+    sfx.beamFire(p);
   }, 'orbital');
 }
 
@@ -1132,7 +1204,7 @@ export function botCast(bot, key, point, target){
     case 'smokeSky': {
       const p = dropPosition(point);
       targetRing(p, 4.2, 1200);
-      schedule(1.1, ()=>{ const phn=G.match?.phase; if(phn==='live'||phn==='planted') spawnSmoke(p, 4.2, 16,AGENTS[bot.agent].color); }, 'bot-smoke');
+      schedule(1.1, ()=>{ const phn=G.match?.phase; if(phn==='live'||phn==='planted') spawnSmoke(p, 4.2, bot.agent==='brimstone'?19.25:16,AGENTS[bot.agent].color); }, 'bot-smoke');
       break;
     }
     case 'orbital':
@@ -1149,7 +1221,7 @@ export function botCast(bot, key, point, target){
       const t = target && target.team===bot.team ? target : bot;
       if(!t.alive || t.hp>=100)return false;
       t.healQueue = Math.min(t.healQueue + 60, 100 - t.hp + 5);
-      sfx.heal();
+      sfx.heal(bot.pos);
       break;
     }
     case 'updraft': case 'shadowStep': case 'knifeUlt': case 'rez': case 'firewall':
@@ -1162,7 +1234,7 @@ export function botCast(bot, key, point, target){
       const dir = V3(point.x - o.x, (point.y||0) + .5 - o.y, point.z - o.z).normalize();
       G.projectiles.push({ type:'rocket', owner:bot, pos:o.clone().addScaledVector(dir,.8),
         vel: dir.multiplyScalar(26), born:G.now });
-      sfx.shot('ult', G.player ? o.distanceTo(G.player.pos) : 0);
+      sfx.shot('ult',0,o);
       break;
     }
     case 'quake': {
@@ -1172,7 +1244,7 @@ export function botCast(bot, key, point, target){
         const phn = G.match?.phase;
         if(phn!=='live' && phn!=='planted') return;
         explosionFX(V3(p.x,p.y+.5,p.z));
-        sfx.nade(G.player ? p.distanceTo(G.player.pos) : 0);
+        sfx.nade(p);
         for(const e of G.ents){
           if(!e.alive || e.team===bot.team) continue;
           if(dist2d(e.pos, p) < 3.4 && sameFloor(e.pos,p)) applyDamage(e, 60, bot, '震荡爆破', 'b');
@@ -1199,7 +1271,7 @@ export function botCast(bot, key, point, target){
           const o = eyePos(bot);
           const dir = V3().subVectors(eyePos(t), o).normalize();
           tracer(o,eyePos(t),0x80c0ff);
-          sfx.shot('ult', G.player? o.distanceTo(G.player.pos):0);
+          sfx.shot('ult',0,o);
           if(Math.random() < .7) applyDamage(t, 90, bot, '猎杀之矢', 'b');
         }, 'hunter-fury');
       }
@@ -1250,7 +1322,7 @@ function relayPulse(p){
       e.dazeUntil=G.now+3;e.slowUntil=G.now+3;
     }
   }
-  sfx.stun(G.player?p.pos.distanceTo(G.player.pos):0);
+  sfx.stun(p.pos);
 }
 
 function scanNode(owner,pos){
@@ -1374,7 +1446,7 @@ export function updateProjectiles(dt){
         case 'smoke': spawnSmoke(dropPosition(p.pos), 3.4, 5.5); break;
         case 'molly':
           spawnZone('molly', dropPosition(p.pos), 4, 7, 55, p.owner);
-          sfx.molly(G.player ? p.pos.distanceTo(G.player.pos) : 0);
+          sfx.molly(p.pos);
           break;
         case 'slow': spawnZone('slow', dropPosition(p.pos), 4.5, 6.5, 0, p.owner); break;
         case 'flash': popFlash(p.pos.clone().setY(Math.max(1.4,p.pos.y)), p.owner); break;
@@ -1386,7 +1458,7 @@ export function updateProjectiles(dt){
           for(const e of G.ents) if(e.alive&&e.team!==p.owner.team&&sameFloor(e.pos,p.pos)&&dist2d(e.pos,p.pos)<4.5)e.abilityState.gravnetUntil=G.now+6;
           break;
         case 'meddle':
-          for(const e of G.ents)if(e.alive&&e.team!==p.owner.team&&sameFloor(e.pos,p.pos)&&dist2d(e.pos,p.pos)<6&&!isDebuffImmune(e,G.now)){const lost=Math.min(e.hp-1,60);e.hp-=lost;e.abilityState.decay=(e.abilityState.decay||0)+lost;e.abilityState.decayUntil=G.now+5;}
+          for(const e of G.ents)if(e.alive&&e.team!==p.owner.team&&sameFloor(e.pos,p.pos)&&dist2d(e.pos,p.pos)<6&&!isDebuffImmune(e,G.now)){decay(e,60,5);}
           break;
         case 'gekkoMosh': {
           const center=dropPosition(p.pos);
@@ -1414,7 +1486,7 @@ export function updateProjectiles(dt){
         case 'rocket': boomAt(p.pos.clone(), 5.2, 150, 60, p.owner, '毁灭者火箭'); break;
         case 'acid':
           spawnZone('toxic', dropPosition(p.pos), 3.6, 8, 12, p.owner);
-          sfx.molly(G.player ? p.pos.distanceTo(G.player.pos) : 0);
+          sfx.molly(p.pos);
           break;
         case 'suppress': {
           const node=deployNode('suppress',p.pos.clone(),p.owner,1.1,25);
@@ -1425,7 +1497,7 @@ export function updateProjectiles(dt){
         case 'hot': {
           const z = spawnZone('molly', dropPosition(p.pos), 3.6, 8, 26, p.owner);
           z.healOwner = true;
-          sfx.molly(G.player ? p.pos.distanceTo(G.player.pos) : 0);
+          sfx.molly(p.pos);
           break;
         }
         case 'nanoproj': {
@@ -1456,7 +1528,7 @@ export function tickHealAndZones(dt){
     let slowed = false;
     for(const z of G.zones){
       const dx = e.pos.x - z.pos.x, dz = e.pos.z - z.pos.z;
-      if(G.now>=z.until || dx*dx+dz*dz>z.r*z.r || (z.type!=='orbital' && !sameFloor(e.pos,z.pos))) continue;
+      if(G.now>=z.until || dx*dx+dz*dz>z.r*z.r || !sameFloor(e.pos,z.pos)) continue;
       if(z.type==='slow') slowed = true;
       if(z.dps > 0){
         if(z.owner && z.owner.team === e.team){

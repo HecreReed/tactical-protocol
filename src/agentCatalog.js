@@ -45,7 +45,7 @@ export const AGENTS = {
   }),
   brimstone: agent('brimstone','Brimstone','Controller',0xf5c56b,8,'远程掩护队友',{
     c:['Stim Beacon','stimBeacon','放置增益信标',200,1,1], q:['Incendiary','molly','投掷燃烧弹',250,1,1],
-    e:['Sky Smoke','smokeSky','点地图布烟',0,3,3,19.25,{free:true}], x:['Orbital Strike','orbital','点图轨道轰炸',0,1,0,0,{free:true}],
+    e:['Sky Smoke','smokeSky','点地图布烟',0,3,3,0,{free:true}], x:['Orbital Strike','orbital','点图轨道轰炸',0,1,0,0,{free:true}],
   }),
   chamber: agent('chamber','Chamber','Sentinel',0xd8b45a,8,'架枪后传送',{
     c:['Trademark','chamberTrademark','部署感应器',200,1,1], q:['Headhunter','chamberHeadhunter','切换专用手枪',100,8,0],

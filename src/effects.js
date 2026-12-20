@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { G } from './state.js';
 import { V3 } from './utils.js';
 import { sfx } from './audio.js';
-import { dropPosition } from './map.js';
+import { bridgeAt,colQuery, dropPosition } from './map.js';
 import { registerUtility } from './abilityRuntime.js';
 
 const pools = { tracers:[], flashes:[] };
@@ -85,6 +85,61 @@ export function flashFX(p){
 }
 
 // 屏障与地形分段贴合，视线和子弹使用同一组竖直平面。
+export function bindCocoon(target,owner){
+  const mesh=new THREE.Mesh(new THREE.IcosahedronGeometry(.73,1),
+    new THREE.MeshBasicMaterial({color:0x77dbff,wireframe:true,transparent:true,opacity:.8}));
+  mesh.scale.y=1.52;
+  mesh.position.copy(target.pos).y+=.98;
+  scene.add(mesh);
+  const node=registerUtility(G.utilities,{
+    type:'cocoon',ownerId:owner.id,team:owner.team,mesh,pos:mesh.position,hitRadius:.87,hp:170,until:G.now+7,
+    update(node,now){
+      if(!target.alive || target.abilityState.cocoon!==node || target.channel!=='cocoon')node.until=now;
+      mesh.rotation.y=now*1.4;
+    },
+    onDestroy(node,reason){
+      removeMesh(node.mesh);
+      if(target.abilityState.cocoon!==node)return;
+      delete target.abilityState.cocoon;
+      if(target.channel==='cocoon')target.channel=null;
+      if(reason==='damage' && target.isPlayer)G.hooks.hudMsg?.('队友已击破茧体');
+    },
+  });
+  return target.abilityState.cocoon=node;
+}
+
+// 沿整段屏障检测，窄墙和护盾两端也会阻挡推进。
+function screenClear(wall,p){
+  const {axis,r,h}=wall;
+  const dx=Math.abs(axis.x*r), dz=Math.abs(axis.z*r);
+  const boxes=colQuery(p.x-dx-.1,p.z-dz-.1,p.x+dx+.1,p.z+dz+.1);
+  for(const list of [boxes,G.dynColliders])for(const b of list){
+    if(b.max.y<=p.y-h+.35 || b.min.y>=p.y-h+2.1)continue;
+    let lo=-r,hi=r;
+    for(const k of ['x','z']){
+      const a=b.min[k]-.06-p[k],z=b.max[k]+.06-p[k];
+      if(Math.abs(axis[k])<1e-6){
+        if(a>0||z<0){hi=lo-1;break;}
+      }else{
+        lo=Math.max(lo,Math.min(a/axis[k],z/axis[k]));
+        hi=Math.min(hi,Math.max(a/axis[k],z/axis[k]));
+      }
+    }
+    if(lo<=hi)return false;
+  }
+  return true;
+}
+
+function advanceScreen(wall,dt){
+  const steps=Math.ceil(dt*wall.velocity.length()/.09);
+  const next=wall.pos.clone();
+  for(let i=0;i<steps;i++){
+    next.addScaledVector(wall.velocity,dt/steps);
+    if(!screenClear(wall,next)){wall.velocity=null;break;}
+    wall.pos.copy(next);
+  }
+}
+
 export function screenWall(points,duration,color,blocksBullets=false,velocity=null){
   const parts=[];
   for(let i=1;i<points.length;i++){
@@ -98,6 +153,11 @@ export function screenWall(points,duration,color,blocksBullets=false,velocity=nu
     mesh.position.lerpVectors(a,b,.5).y=Math.min(a.y,b.y)+height*.5-.04;
     scene.add(mesh);
     const wall={mesh,pos:mesh.position,axis,r:width*.5,h:height*.5,born:G.now,until:G.now+duration,blocksBullets,velocity};
+    if(velocity){
+      wall.pos.addScaledVector(velocity,-.5);
+      if(!screenClear(wall,wall.pos)){removeMesh(mesh);continue;}
+      advanceScreen(wall,.5);
+    }
     parts.push(wall);
     G.smokes.push(wall);
   }
@@ -116,15 +176,19 @@ export function screenHit(s,origin,dir,range){
 
 export function spawnSmoke(pos,r,dur,color=0x889fda){
   const mesh=new THREE.Mesh(new THREE.SphereGeometry(r,28,18),cloud(color));
-  mesh.position.copy(pos).y+=r*.5;
+  const deck=bridgeAt(pos.x,pos.z)?.[4];
+  const low=deck!=null && pos.y<deck-.4;
+  const ry=low?Math.max(.3,(deck-.35-pos.y)/2):r;
+  mesh.position.copy(pos).y+=low?ry:deck!=null?ry-.2:r*.5;
+  mesh.scale.y=ry/r;
   const core=new THREE.Mesh(new THREE.RingGeometry(r*.83,r*.87,56),
     new THREE.MeshBasicMaterial({color,side:THREE.DoubleSide,transparent:true,opacity:.56,depthWrite:false}));
   core.rotation.x=-Math.PI/2;
   core.position.copy(pos).y+=.045;
   scene.add(mesh,core);
-  const s={pos:mesh.position.clone(),r,until:G.now+dur,mesh,core,born:G.now,color};
+  const s={pos:mesh.position.clone(),r,ry,ground:pos.clone(),until:G.now+dur,mesh,core,born:G.now,color};
   G.smokes.push(s);
-  sfx.smokePop(G.player?pos.distanceTo(G.player.pos):0);
+  sfx.smokePop(pos);
   return s;
 }
 
@@ -186,7 +250,7 @@ export function spawnTurret(pos, yaw, ent){
   const t = { pos:pos.clone(), yaw, team:ent.team, owner:ent, hp:125, nextFire:0, mesh:g, lamp:eye, until:G.now+45 };
   t.utility = registerUtility(G.utilities, { type:'turret', team:ent.team, ownerId:ent.id, hp:t.hp, pos:t.pos, until:t.until, recallable:true, source:t, onDestroy:()=>{ t.hp=0; } });
   G.turrets.push(t);
-  sfx.wall(G.player? pos.distanceTo(G.player.pos):0);
+  sfx.wall(pos);
   return t;
 }
 
@@ -359,7 +423,7 @@ export function spawnDevice(type, pos, ent, opts={}){
   const hp = type==='lockdown' ? 200 : type==='beacon' ? 100 : 20;
   d.utility = registerUtility(G.utilities, { type,team:ent.team,ownerId:ent.id,hp,pos:d.pos,hitRadius:type==='lockdown'?.65:.32, until:d.until, radius:d.r, recallable:type==='alarm', source:d });
   G.traps.push(d);
-  sfx.wall(G.player ? pos.distanceTo(G.player.pos) : 0);
+  sfx.wall(pos);
   return d;
 }
 
@@ -393,8 +457,7 @@ export function spawnWall(pos, yaw, dur){
     G.dynColliders.push(box);
     segments.push(box);
   }
-  const d = G.player ? pos.distanceTo(G.player.pos) : 0;
-  sfx.wall(d);
+  sfx.wall(pos);
   return segments;
 }
 
@@ -464,7 +527,7 @@ export function updateFX(dt){
     const age = G.now - s.born;
     const rem=s.until-G.now;
     animate(s.mesh,age,s.until-s.born);
-    if(s.velocity)s.pos.addScaledVector(s.velocity,dt);
+    if(s.velocity)advanceScreen(s,dt);
     if(s.core)s.core.material.opacity=.52*Math.min(1,Math.max(0,rem*2));
     if(rem <= 0){ if(s.mesh) removeMesh(s.mesh); if(s.core) removeMesh(s.core); G.smokes.splice(i,1); }
   }

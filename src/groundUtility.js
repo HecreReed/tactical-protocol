@@ -57,7 +57,7 @@ function device(owner,type,foot,dir,speed,seconds,mesh,onEnd){
         poseOperator(mesh.userData,pose,now,dt);
         if(now>=stepAt && velocity.lengthSq()){
           G.hooks.noise?.(foot,owner);
-          if(G.player)sfx.step(G.player.pos.distanceTo(foot),false,foot);
+          sfx.step(0,false,foot);
           stepAt=now+.42;
         }
       }else mesh.rotation.y+=dt*2.1;
@@ -112,7 +112,7 @@ export function castGate(owner,alt){
     }
     teleportFX(owner.pos.clone());
     owner.pos.copy(dest);owner.vel.set(0,0,0);owner.grounded=true;
-    teleportFX(dest.clone());sfx.teleport(0);
+    teleportFX(dest.clone());sfx.teleport(dest);
     removeUtility(G.utilities,anchor,'teleport');
     if(owner.isPlayer)G.hooks.hudMsg?.('传送完成');
     return false;
@@ -123,4 +123,26 @@ export function castGate(owner,alt){
   marker(owner,'yoruGatecrash',foot,dir,alt?0:7.5,'yoruAnchor');
   if(owner.isPlayer)G.hooks.hudMsg?.('再次按 E 传送到锚点');
   return true;
+}
+
+export function markAnchor(owner,key){
+  const anchor=owner.abilityState[key], chamber=key==='rendezvous';
+  const mesh=gadget('yoruGatecrash',AGENTS[owner.agent].color);
+  mesh.position.copy(anchor.pos);
+  mesh.scale.setScalar(1.8);
+  addMesh(mesh);
+  anchor.node=registerUtility(G.utilities,{
+    type:key,ownerId:owner.id,team:owner.team,mesh,pos:anchor.pos,until:anchor.until??Infinity,
+    recallable:chamber,hp:60,hitRadius:.32,
+    update(node,now){
+      if(!owner.alive || owner.abilityState[key]!==anchor)node.until=now;
+      mesh.rotation.y=now*.8;
+    },
+    onDestroy(node){
+      removeMesh(node.mesh);
+      if(owner.abilityState[key]!==anchor)return;
+      delete owner.abilityState[key];
+      if(chamber)owner.abCd.e=G.now+owner.ab.e.def.cd;
+    },
+  });
 }

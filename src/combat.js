@@ -1,3 +1,4 @@
+import {recordDamage,recordDeath} from './matchStats.js';
 import * as THREE from 'three';
 import { G } from './state.js';
 import { V3, rayAABB, raySphere, segHitsSphere, clamp, gauss, rand } from './utils.js';
@@ -103,6 +104,7 @@ function headroomClear(p, r, h, topY){
 export function moveEntity(ent, dt){
   const r = .38, h = ent.crouch ? 1.3 : 1.75;
   const p = ent.pos, a=ent.abilityState;
+  if(a?.cocoon){ent.vel.set(0,0,0);return;}
   if(G.now<a?.gravnetUntil){ent.crouch=true;ent.vel.y=Math.min(ent.vel.y,0);}
   const tie=a?.tether;
   if(tie && G.now<tie.until){
@@ -197,24 +199,39 @@ export function traceRay(o, dir, maxD, ignore, pierce=false){
   return { dist: best, ent: hitEnt, part, through:through && best>entry, wall: hitEnt===null && wallD < maxD };
 }
 
+export function smokeBlocks(s,a,b){
+  if(!s.ry || s.ry===s.r)return segHitsSphere(a,b,s.pos,s.r);
+  const scale=s.r/s.ry;
+  const project=p=>V3(p.x,s.pos.y+(p.y-s.pos.y)*scale,p.z);
+  return segHitsSphere(project(a),project(b),s.pos,s.r);
+}
+
 export function losBlocked(a, b){
   const dir = V3(b.x-a.x, b.y-a.y, b.z-a.z);
   const len = dir.length(); if(len < 1e-4) return false;
   dir.divideScalar(len);
   if(rayWalls(a, dir, len) < len - .01) return true;
-  for(const s of G.smokes)if(s.axis?screenHit(s,a,dir,len)<len:segHitsSphere(a,b,s.pos,s.r))return true;
+  for(const s of G.smokes)if(s.axis?screenHit(s,a,dir,len)<len:smokeBlocks(s,a,b))return true;
   return false;
 }
 
 // ---------- damage ----------
-export function applyDamage(target, dmg, killer, weaponName, part){
-  if(!target.alive || G.match?.phase==='end' || G.match?.phase==='over') return;
-  if(killer && killer !== target && killer.team === target.team) return;
+export function canDamage(target,killer){
+  if(!target?.alive || G.now<target.abilityState?.dismissUntil)return false;
+  if(killer && killer!==target && killer.team===target.team)return false;
   const duel=target.abilityState?.duel, attacking=killer?.abilityState?.duel;
-  if((duel?.target.alive && G.now<duel.until && killer!==duel.target) ||
-     (attacking?.target.alive && G.now<attacking.until && target!==attacking.target))return;
-  if(G.now<target.abilityState?.dismissUntil)return;
-  if(dmg>0&&consumeIsoShield(target)){if(target.isPlayer)G.hooks.hudMsg?.('护盾已抵挡伤害');return;}
+  if(duel?.target.alive && G.now<duel.until && killer!==duel.target)return false;
+  if(attacking?.target.alive && G.now<attacking.until && target!==attacking.target)return false;
+  return true;
+}
+
+export function applyDamage(target, dmg, killer, weaponName, part,bullet=false){
+  if(!canDamage(target,killer) || !(dmg>0) || ['end','over'].includes(G.match?.phase))return 'immune';
+  if(consumeIsoShield(target)){
+    if(target.isPlayer)G.hooks.hudMsg?.('护盾已抵挡伤害');
+    if(killer?.isPlayer)G.hooks.hudMsg?.('击破护盾');
+    return 'shield';
+  }
   if(G.now<(target.abilityState?.vulnerableUntil||0))dmg*=2;
   if(target.resistUntil > G.now) dmg *= .55;
   const absorb = Math.min(target.armor, Math.round(dmg*.66));
@@ -222,6 +239,7 @@ export function applyDamage(target, dmg, killer, weaponName, part){
   target.armor -= absorb;
   target.hp -= Math.round(dmg - absorb);
   target.lastDamaged = G.now;
+  recordDamage(killer,target,Math.round(absorb+hpBefore-Math.max(0,target.hp)),bullet?part:null);
   // 战斗报告（无畏契约式）：记录玩家给予/承受伤害
   const R = G.report;
   if(R && killer && killer !== target){
@@ -239,6 +257,7 @@ export function applyDamage(target, dmg, killer, weaponName, part){
     target.hp = 0;
     killEnt(target, killer, weaponName, part);
   }
+  return 'hit';
 }
 
 export function killEnt(target, killer, weaponName, part){
@@ -256,12 +275,13 @@ export function killEnt(target, killer, weaponName, part){
   }
   target.alive = false;
   recordAgentDeath(target,G.now);
+  recordDeath(G.match,G.ents,target,killer);
   target.deaths++;
   target.ult = Math.min(9, target.ult + 1);
   target.channel = null;
   target.knifeUlt = 0;
   if(killer && killer !== target){
-    killer.kills++;
+    killer.kills++;killer.roundKills=(killer.roundKills||0)+1;
     killer.lastKillAt = G.now;
     killer.money = Math.min(9000, killer.money + 200);
     killer.ult = Math.min(9, killer.ult + 1);
@@ -273,7 +293,7 @@ export function killEnt(target, killer, weaponName, part){
       killer.empressUntil = G.now + 14;
       killer.stimUntil = Math.max(killer.stimUntil||0, G.now + 14);
     }
-    if(killer.isPlayer){ sfx.kill(); G.hooks.hitmarker?.(part==='h', true); }
+    if(killer.isPlayer){ sfx.kill(killer.roundKills); G.hooks.hitmarker?.(part==='h', true); }
   }
   // 掉落武器：主武器优先，其次非初始手枪
   const dropW = target.weapons.primary ||
@@ -303,6 +323,17 @@ function corpseHit(origin, dir, maxD){
     if(d < best){ best = d; cp = c; }
   }
   return cp ? best : Infinity;
+}
+
+export function overdriveActive(ent){
+  return G.now<ent.abilityState?.overdriveUntil && ent.resources.energy>0;
+}
+
+export function fireOverdrive(ent,dir){
+  if(!overdriveActive(ent) || G.now<ent.abilityState.beamAt)return;
+  ent.abilityState.beamAt=G.now+.1;
+  ent.resources.energy=Math.max(0,ent.resources.energy-2);
+  fireShot(ent,dir,{name:'Overdrive',cat:'ult',dmg:{0:{h:54,b:18,l:15}},pellets:1},.0014,{sndCat:'ult',color:0x58b8ff});
 }
 
 // ---------- firing ----------
@@ -370,20 +401,22 @@ export function fireShot(shooter, baseDir, def, spreadRad, opts={}){
     }
     tracer(V3().copy(origin).addScaledVector(dir, 1.2).addScaledVector(right, shooter.isPlayer?.12:0), end, tracerColor);
     if(hit.ent){
-      hitAny = true;
       const tiers = Object.keys(def.dmg).map(Number).sort((x,y)=>x-y);
       let tier = tiers[0];
       for(const t of tiers) if(hit.dist >= t) tier = t;
       const row = def.dmg[tier];
       const dmg = hit.part==='h' ? row.h : hit.part==='b' ? row.b : row.l;
-      if(hit.part==='h') hs = true;
-      bloodFX(end);
-      applyDamage(hit.ent,hit.through?Math.round(dmg*.55):dmg,shooter,def.name,hit.part);
+      const result=applyDamage(hit.ent,hit.through?Math.round(dmg*.55):dmg,shooter,def.name,hit.part,true);
+      if(result==='hit'){
+        hitAny=true;
+        if(hit.part==='h')hs=true;
+        bloodFX(end);
+      }else if(result==='shield')impactFX(end);
     } else if(corpse){
       bloodFX(end);
     } else if(hit.dist < 200){
       impactFX(end);
-      if(G.player){ sfx.impact(end.distanceTo(G.player.pos)); }
+      if(G.player){ sfx.impact(end); }
     }
   }
   if(shooter.isPlayer && hitAny){
@@ -403,10 +436,10 @@ export function meleeAttack(ent, heavy){
   const cp = Math.cos(ent.pitch);
   dir.set(-cp*Math.sin(ent.yaw), Math.sin(ent.pitch), -cp*Math.cos(ent.yaw));
   const hit = traceRay(origin, dir, 2.2, ent);
-  sfx.shot('melee', 0);
+  sfx.shot('melee',0,ent.pos);
   if(hit.ent){
+    if(applyDamage(hit.ent,heavy?150:50,ent,'近战',hit.part)!=='hit')return;
     bloodFX(V3().copy(origin).addScaledVector(dir, hit.dist));
-    applyDamage(hit.ent, heavy?150:50, ent, '近战', hit.part);
     if(ent.isPlayer) G.hooks.hitmarker?.(false,false);
   } else {
     const cd = corpseHit(origin, dir, hit.dist);
@@ -446,7 +479,25 @@ export function updateBodyPose(ent){
   ent.mesh.rotation.set(0, ent.yaw, 0);
   ent.mesh.visible = !ent.isPlayer && G.spectatingEnt !== ent;
   const rig=ent.mesh.userData;
+  const changed=rig.weapon!==curWeapon(ent).id;
   equipOperator(rig,curWeapon(ent),AGENTS[ent.agent],ent.team);
+  const phased=G.now<ent.abilityState?.dismissUntil;
+  if(phased!==!!rig.phased || (phased && changed)){
+    rig.phased=phased;
+    ent.mesh.traverse(node=>{
+      if(!node.isMesh)return;
+      for(const mat of [node.material].flat()){
+        if(phased && !mat.userData.beforePhase){
+          mat.userData.beforePhase={transparent:mat.transparent,opacity:mat.opacity,depthWrite:mat.depthWrite};
+          Object.assign(mat,{transparent:true,opacity:.24,depthWrite:false});
+        }else if(!phased && mat.userData.beforePhase){
+          Object.assign(mat,mat.userData.beforePhase);
+          delete mat.userData.beforePhase;
+        }
+        mat.needsUpdate=true;
+      }
+    });
+  }
   poseOperator(rig,ent,G.now,G.dt);
   if(ent.tag)ent.tag.position.y=2.1-rig.pose*.36;
 }

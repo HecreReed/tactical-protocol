@@ -1,16 +1,18 @@
+import {resetTraining,trainAs,trainWeapon} from './training.js';
+import {standings} from './matchStats.js';
 import {canClovePostDeathCast} from './agentMechanics.js';
 import { commandSource, orders } from './radio.js';
 import { G, saveSettings } from './state.js';
-import { WEAPONS, AGENTS, SKINS, DIFFICULTIES, L_ARMOR_COST, H_ARMOR_COST } from './config.js';
-import { MAPS, groundAt, inAnyOpen, snapToNav, WORLD } from './map.js';
+import { reloadSeconds,WEAPONS, AGENTS, SKINS, DIFFICULTIES, L_ARMOR_COST, H_ARMOR_COST } from './config.js';
+import { MAPS, bridgeAt,tacticalPoint,groundAt, inAnyOpen, snapToNav, WORLD } from './map.js';
 import { playerView } from "./player.js";
 import { yawTo, fmtTime, clamp, dist2d, V3 } from './utils.js';
 import { curWeapon, eyePos, losBlocked } from './combat.js';
 import { DEFUSE_SECONDS, PLANT_SECONDS } from './objective.js';
 import { scheduleAbilityEvent } from './abilityCore.js';
-import { weaponRefund, armorRefund, tryBuyWeapon, tryBuyArmor, trySellWeapon, trySellArmor, sideOf } from './game.js';
+import { supplyWeapon,weaponRefund, armorRefund, tryBuyWeapon, tryBuyArmor, trySellWeapon, trySellArmor, sideOf } from './game.js';
 import { confirmTargets,buyAbility, sellAbility, canRecast } from './abilities.js';
-import { spawnSmoke, targetRing } from './effects.js';
+import { removeMesh,spawnSmoke, targetRing } from './effects.js';
 import { abilityIcon } from './icons.js';
 import { sfx, setVolume } from './audio.js';
 
@@ -60,17 +62,24 @@ export function initHUD(){
     setBuyOpen(false);
     G.hooks.pause();
   };
-  G.hooks.refreshBuy = buildBuyMenu;
+  G.hooks.refreshBuy = ()=>{if(G.buyOpen)buildBuyMenu();};
   G.hooks.matchOver = matchOver;
   G.hooks.openSmokeMap = openSmokeMap;
 
+  for(const btn of $('floorSwitch').children)btn.onclick=()=>{sMap.level=Number(btn.dataset.level);drawSmokeMap();};
   els.smokeMapCanvas.addEventListener('click', smokeMapClick);
   els.smokeMap.addEventListener('contextmenu', e=>{ e.preventDefault(); closeSmokeMap(); });
 
   $('buyClose').onclick = ()=> setBuyOpen(false,true);
   $('buyReady').onclick = ready;
+  $('rangeExit').onclick=()=>G.hooks.resetMatch('map');
   for(const [id,mode] of [['restartMatch','restart'],['changeAgent','agent'],['leaveMatch','map']]){
     $(id).onclick=()=>{
+      if(G.match?.training && mode==='agent'){
+        G.hooks.resume(false);
+        setBuyOpen(true);
+        return;
+      }
       if(confirm('结束当前比赛并'+$(id).textContent+'？'))G.hooks.resetMatch(mode);
     };
   }
@@ -92,6 +101,12 @@ export function initHUD(){
     if(e.code==='Escape' && G.radioOpen){e.preventDefault();G.hooks.radio(false);return;}
     if(e.code==='Escape' && G.buyOpen) setBuyOpen(false,true);
     else if(e.code==='Escape' && !G.locked) G.hooks.pause();
+    if(G.match.training){
+      if(e.code==='KeyB'){e.preventDefault();setBuyOpen(!G.buyOpen,true);}
+      if(e.code==='KeyH'){e.preventDefault();resetTraining();if(G.buyOpen)buildBuyMenu();}
+      if(e.code==='Enter' && G.buyOpen){e.preventDefault();setBuyOpen(false,true);}
+      return;
+    }
     if(G.match.phase!=='buy') return;
     if(e.code==='KeyB' && G.player) setBuyOpen(!G.buyOpen,true);
     if(e.code==='Enter' && !(G.buyOpen && e.target===$('buyClose'))){
@@ -142,6 +157,8 @@ function openSmokeMap(ent, key, mode='smoke'){
   if(sMap.open) return;
   G.hooks.releaseInput?.();
   sMap.points=[];
+  sMap.level=ent.pos.y>=2?1:0;
+  $('floorSwitch').classList.toggle('hidden',!G.map.data.bridges?.length);
   sMap.open = true; sMap.ent = ent; sMap.key = key; sMap.mode = mode;
   els.smokeMap.querySelector('h2').textContent=({tp:'传送落点',orbital:'轨道打击',tejoSalvo:'双点轰击',cloveRuse:'远程布烟'})[mode]||'战术布烟';
   els.smokeMap.classList.remove('hidden');
@@ -159,7 +176,7 @@ function closeSmokeMap(relock=true){
 }
 function mapCasterReady(){
   const p=sMap.ent;
-  return p && (p.alive||canClovePostDeathCast(p,sMap.mode,G.now)) && G.now>=p.suppressedUntil;
+  return p && !p.channel && (p.alive||canClovePostDeathCast(p,sMap.mode,G.now)) && G.now>=p.suppressedUntil;
 }
 function smokeMapKey(code){
   if(!sMap.open) return false;
@@ -185,15 +202,22 @@ function drawSmokeMap(){
   const k = 460/WORLD, off = WORLD/2;
   g.clearRect(0,0,460,460);
   g.drawImage(mmStatic, 0,0,230,230, 0,0,460,460);
+  for(const button of $('floorSwitch').children)button.setAttribute('aria-pressed',+button.dataset.level===sMap.level);
+  g.fillStyle=sMap.level?'#ffbd594f':'#42e4ed42';
+  for(const [l,t,r,b] of G.map.data.bridges||[])g.fillRect((l+off)*k,(t+off)*k,(r-l)*k,(b-t)*k);
+  const visible=pos=>{
+    const deck=bridgeAt(pos.x,pos.z);
+    return !deck || Number(pos.y>=deck[4]-.25)===sMap.level;
+  };
   // 已存在的烟雾
   g.fillStyle = 'rgba(220,226,234,.45)';
-  for(const s of G.smokes)drawCover(g,s,(s.pos.x+off)*k,(s.pos.z+off)*k,k);
+  for(const s of G.smokes)if(visible(s.ground||s.pos))drawCover(g,s,(s.pos.x+off)*k,(s.pos.z+off)*k,k);
   const p = sMap.ent;
   if(p){
     // 队友位置
     g.fillStyle = '#39d0c9';
     for(const e of G.ents){
-      if(!e.alive || e.team!==p.team || e===p) continue;
+      if(!e.alive || e.team!==p.team || e===p || !visible(e.pos)) continue;
       g.beginPath(); g.arc((e.pos.x+off)*k,(e.pos.z+off)*k, 4, 0, 7); g.fill();
     }
     // 自己（带朝向）
@@ -206,6 +230,7 @@ function drawSmokeMap(){
   }
   if(sMap.mode==='tejoSalvo'){
     for(const pt of sMap.points){
+      if(!visible(pt))continue;
       g.strokeStyle='#ffab6d';g.lineWidth=2;g.beginPath();g.arc((pt.x+off)*k,(pt.z+off)*k,4*k,0,7);g.stroke();
     }
     els.smokeMapInfo.textContent=sMap.points.length?'点击第二处发射 · Enter 单点发射 · Esc 取消':'点击第一处落点 · Esc 取消';
@@ -233,29 +258,31 @@ function smokeMapClick(e){
   if(sMap.mode==='tp'){
     // 从影而袭：地图传送
     const from = ent.pos.clone();
-    const dest = snapToNav(groundAt(wx,wz,3.25));
+    const pick=tacticalPoint(wx,wz,sMap.level);
+    const dest=snapToNav(pick.clone());
+    if(Math.abs(dest.y-pick.y)>.65){sfx.deny();return;}
     ent.pos.set(dest.x, dest.y, dest.z);
     ent.vel.set(0,0,0);
     ent.ult = 0;
     targetRing(from, 1.6, 900, 0x8a6fd8);
     targetRing(dest, 1.6, 900, 0x8a6fd8);
-    sfx.teleport(0);
+    sfx.teleport(dest);
     G.hooks.hudMsg?.('暗影降临！');
     closeSmokeMap();
     return;
   }
   if(sMap.mode!=='smoke'){
-    sMap.points.push(groundAt(wx,wz,3.25));
+    sMap.points.push(tacticalPoint(wx,wz,sMap.level));
     if(sMap.mode==='tejoSalvo' && sMap.points.length===1){drawSmokeMap();return;}
     confirmTargets(ent,sMap.key,sMap.points);
     closeSmokeMap();return;
   }
   slot.n--;
   if(slot.def.cd && !ent.abCd.e)ent.abCd.e=G.now+slot.def.cd;
-  const pt = groundAt(wx,wz,3.25);
+  const pt = tacticalPoint(wx,wz,sMap.level);
   targetRing(pt, 4.5, 1200);
-  scheduleAbilityEvent(G.abilityEvents,G.now+1.1,()=>spawnSmoke(pt,4.5,19,AGENTS[ent.agent].color),'smoke');
-  sfx.ability();
+  scheduleAbilityEvent(G.abilityEvents,G.now+1.1,()=>spawnSmoke(pt,4.5,ent.agent==='brimstone'?19.25:ent.agent==='clove'?13.5:15,AGENTS[ent.agent].color),'smoke');
+  sfx.ability(ent.pos);
   drawSmokeMap();
   if(slot.n <= 0) closeSmokeMap();
 }
@@ -418,6 +445,11 @@ export function showAgentSelect(cb){
     if(els.selectSub) els.selectSub.textContent = n===1 ? '第 1 步 · 选择地图与难度' : '第 2 步 · 选择你的特工';
   };
   $('toAgents').onclick = ()=> toStep(2);
+  $('rangeEntry').onclick=()=>{
+    els.agentSelect.classList.add('hidden');
+    els.hud.classList.remove('hidden');
+    cb(mapSel,'yoru',false,true);
+  };
   $('backMaps').onclick = ()=> toStep(1);
   toStep(1);
   // 地图
@@ -544,11 +576,20 @@ function ready(){
 }
 
 export function setBuyOpen(open, relock=false){
-  if(!G.player || G.paused || G.menuOpen || (open && G.match?.phase!=='buy')) return;
+  if(!G.player || G.paused || G.menuOpen || (open && !G.match?.training && G.match?.phase!=='buy')) return;
   if(!open && els.buyMenu.contains(document.activeElement)) document.activeElement.blur();
   G.buyOpen = open;
   els.buyMenu.classList.toggle('hidden', !open);
   if(open){
+    supplyMate=null;
+    if(G.match.training){
+      if(G.castMode || G.smokeMode || G.controlMode){
+        G.castMode=G.controlMode=null;
+        if(G.smokeMode?.ring)removeMesh(G.smokeMode.ring);
+        G.smokeMode=null;
+        G.hooks.rebuildViewModel?.();
+      }
+    }
     G.hooks.releaseInput?.();
     document.exitPointerLock?.();
     els.buyMenu.scrollTop = 0;
@@ -556,8 +597,43 @@ export function setBuyOpen(open, relock=false){
   } else if(relock) G.hooks.requestLock?.();
 }
 
+let supplyMate=null;
+function squadShop(p){
+  const strip=$('squadShop');
+  strip.replaceChildren();
+  for(const mate of G.ents.filter(e=>e!==p && e.team===p.team)){
+    const btn=document.createElement('button');
+    btn.classList.toggle('selected',mate===supplyMate);
+    btn.innerHTML=`<img src="${AGENTS[mate.agent].portrait}" alt=""><span>${mate.name}<small>${mate.weapons.primary?.def.name||'无主武器'} · 甲 ${mate.armor}</small></span><strong>¥${mate.money}</strong>`;
+    btn.onclick=()=>{supplyMate=supplyMate===mate?null:mate;buildBuyMenu();};
+    strip.appendChild(btn);
+  }
+  $('supplyTip').textContent=supplyMate?`已选 ${supplyMate.name} · 左键赠送主武器，右键向队友求枪。接收方需空出主武器栏。再次点击队友取消。`:'点击队友可赠枪或求枪';
+}
+
+function rangeMenu(p){
+  const panel=$('rangeTools');
+  const w=curWeapon(p);
+  $('buySide').textContent='训练靶场';
+  els.buyMoney.textContent='免费';
+  const shots=WEAPONS.filter(d=>d.cat!=='melee');
+  panel.innerHTML=`<h3>特工 · ${AGENTS[p.agent].displayName}</h3>
+    <div class="kitGrid">${Object.entries(AGENTS).map(([id,a])=>`<button data-kit="${id}" aria-pressed="${id===p.agent}"><img src="${a.portrait}" alt="">${a.displayName}</button>`).join('')}</div>
+    <h3>武器 · ${w.def.name}</h3>
+    <div class="kitGrid guns">${shots.map(d=>`<button data-gun="${d.id}" aria-pressed="${d.id===w.id}">${weaponProfile(d)}${d.name}</button>`).join('')}</div>
+    <p>技能不限次数，备用弹药自动补充。换特工保留位置，按 H 回到起点并清除装置。</p>`;
+  for(const b of panel.querySelectorAll('[data-kit]'))b.onclick=()=>{trainAs(b.dataset.kit);rangeMenu(p);};
+  for(const b of panel.querySelectorAll('[data-gun]'))b.onclick=()=>{trainWeapon(b.dataset.gun);rangeMenu(p);};
+}
+
 function buildBuyMenu(){
   const p = G.player; if(!p) return;
+  const training=G.match.training;
+  for(const el of [$('squadShop'),$('supplyTip'),$('buyReady'),els.buyMenu.querySelector('.buyCols'),$('buyTimer'),$('shopLabel')])el.classList.toggle('hidden',!!training);
+  $('rangeTools').classList.toggle('hidden',!training);
+  $('rangeExit').classList.toggle('hidden',!training);
+  if(training){rangeMenu(p);return;}
+  squadShop(p);
   els.buyMoney.textContent = `¥ ${p.money}`;
   const m = G.match;
   $('buySide').textContent=m.allySide==='atk'?'进攻方':'防守方';
@@ -572,7 +648,7 @@ function buildBuyMenu(){
       const slot = w.cat==='pistol' ? 'secondary' : 'primary';
       const owned = p.weapons[slot]?.id===w.id;
       const sellable = owned && p.weapons[slot].boughtRound===m.round && w.cost>0;
-      const cls = owned ? (sellable?'owned sellable':'owned') : (p.money+weaponRefund(w.id)<w.cost?'noafford':'');
+      const cls = supplyMate && slot==='primary'?'':owned ? (sellable?'owned sellable':'owned') : (p.money+weaponRefund(w.id)<w.cost?'noafford':'');
       html += `<div class="bitem ${cls}" data-w="${w.id}">${weaponProfile(w)}<div class="nm">${w.name}</div><div class="pr">¥ ${w.cost}</div></div>`;
     }
     html += `</div></div>`;
@@ -585,6 +661,15 @@ function buildBuyMenu(){
   describe(curWeapon(p).def.cat==='melee'?WEAPONS[0]:curWeapon(p).def);
   els.buyWeapons.querySelectorAll('.bitem').forEach(el=>{
     el.onmouseenter=()=>describe(WEAPONS.find(w=>w.id===el.dataset.w));
+    if(supplyMate && WEAPONS.find(w=>w.id===el.dataset.w).cat!=='pistol'){
+      const transfer=request=>{
+        if(supplyWeapon(supplyMate,el.dataset.w,request)){supplyMate=null;buildBuyMenu();}
+        else{sfx.deny();$('supplyTip').textContent='交易失败 · 请检查付款方余额和接收方主武器栏';}
+      };
+      el.onclick=()=>transfer(false);
+      el.oncontextmenu=e=>{e.preventDefault();transfer(true);};
+      return;
+    }
     el.onclick = ()=>{ if(tryBuyWeapon(el.dataset.w)) buildBuyMenu(); };
     el.oncontextmenu = (e)=>{ e.preventDefault(); if(trySellWeapon(el.dataset.w)) buildBuyMenu(); };
   });
@@ -706,6 +791,13 @@ function matchOver(winner){
   els.endTitle.textContent = won ? '胜 利' : '失 败';
   els.endTitle.className = `big ${won?'win':'lose'}`;
   const m = G.match;
+  const rows=standings(G.ents,m.history.length);
+  const line=m.history.map(({team,reason},i)=>`<span class="${team}" title="${reason}">${i+1}</span>`).join('');
+  const table=rows.map(({e,adr,hs,first,clutch},i)=>`<tr class="${e.team}${e.isPlayer?' self':''}">
+    <td>${i===0?'<b>MVP</b> ':''}${AGENTS[e.agent].displayName}${e.isPlayer?' · 你':''}</td>
+    <td>${e.kills}/${e.deaths}</td><td>${adr}</td><td>${hs}%</td><td>${first}</td><td>${clutch}</td></tr>`).join('');
+  $('endStats').innerHTML=`<div id="roundLine">${line}</div><table><thead><tr><th>特工</th><th>K/D</th><th>ADR</th><th>HS%</th><th>首杀</th><th>残局胜</th></tr></thead><tbody>${table}</tbody></table>
+    <small>青色为己方，红色为对方。MVP 按总伤害评定，同伤害看击杀和阵亡。</small>`;
   if(G.player){
     els.endSub.textContent = `${m.score.ally} : ${m.score.enemy} — 你 ${G.player.kills} 杀 / ${G.player.deaths} 死`;
   } else {
@@ -799,11 +891,11 @@ function drawMinimap(){
     }
   }
   for(const node of G.utilities.items){
-    if(node.ownerId!==G.player?.id || !['yoruGatecrash','yoruFakeout','decoy'].includes(node.type))continue;
+    if(node.ownerId!==G.player?.id || !['yoruGatecrash','yoruFakeout','decoy','rendezvous','waylayAnchor','vetoAnchor'].includes(node.type))continue;
     const [x,y]=P(node.pos);
     g.fillStyle='#87caff';g.strokeStyle='#091a37';g.lineWidth=2;
     g.font='bold 12px monospace';
-    const label=node.type==='yoruGatecrash'?'E':'C';
+    const label=['yoruGatecrash','rendezvous','waylayAnchor'].includes(node.type)?'E':'C';
     g.strokeText(label,x+3,y-3);g.fillText(label,x+3,y-3);
     g.beginPath();g.arc(x,y,2.5,0,7);g.fill();
   }
@@ -841,7 +933,7 @@ function renderCombatReport(show){
   for(const id of ids){
     const d = R.dealt[id], t = R.taken[id];
     const name = (d||t).name, agent = (d||t).agent;
-    const em = AGENTS[agent]?.emoji || '';
+    const em = `<img width="24" height="24" style="vertical-align:middle;object-fit:cover" alt="" src="${AGENTS[agent].portrait}">`;
     const mark = d?.killed ? '<span class="crk">✖ 击杀</span>' : (t?.killedMe ? '<span class="crd">☠ 阵亡</span>' : '');
     html += `<div class="crRow">
       <span class="crName">${em} ${name}</span>${mark}
@@ -851,6 +943,39 @@ function renderCombatReport(show){
   html += '<div class="crLegend">给予伤害 · 承受伤害</div>';
   els.combatReport.innerHTML = html;
   els.combatReport.classList.remove('hidden');
+}
+
+function updateStatus(p){
+  const a=p?.abilityState, labels=[];
+  const live=['live','planted'].includes(G.match.phase);
+  const clock=$('statusClock'),line=$('reloadLine');
+  const count=(label,until)=>{if(until>G.now)labels.push(label+' '+(until-G.now).toFixed(1)+'s');};
+  if(live && a){
+    if(!p.alive){
+      if(p.ult>=AGENTS[p.agent].ultCost)count('X 复活',a.cloveReviveUntil);
+    }else{
+      if(a.cocoon)count('被缚 · 等待队友破茧',a.cocoon.until);
+      if(a.duel)count('决斗 · '+a.duel.target.name,a.duel.until);
+      if(p.channel==='downed')count('等待救援',a.downedUntil);
+      if(p.channel==='revive')count('扶起队友',G.now+3-p.rescue.elapsed);
+      count('返场',a.runItBack?.until);
+      count('击杀续命',a.cloveProveUntil);
+      count('超频',a.overdriveUntil);
+      count('女皇',p.empressUntil);
+      count('双重契约',a.doubleTapUntil);
+      count('进化',a.evolutionUntil);
+      count('无敌',a.dismissUntil);
+      if(a.isoShield)labels.push('护盾');
+    }
+  }
+  clock.classList.toggle('hidden',!labels.length);
+  clock.classList.toggle('urgent',!!(a?.cocoon||a?.cloveProveUntil||a?.duel||!p?.alive));
+  const text=labels.join('　');
+  if(clock.textContent!==text)clock.textContent=text;
+  const w=p?.alive && curWeapon(p);
+  const loading=live && w?.reloadEnd>G.now;
+  line.classList.toggle('hidden',!loading);
+  if(loading)line.firstChild.style.transform='scaleX('+clamp(1-(w.reloadEnd-G.now)/reloadSeconds(w),0,1)+')';
 }
 
 export function updateHUD(){
@@ -873,6 +998,7 @@ export function updateHUD(){
     cmd.site&&cmd.key>6&&!cmd.scouts?' · '+cmd.site:''):'小队指令';
   if($('radioLabel').textContent!==orderText)$('radioLabel').textContent=orderText;
   updateOverlays(p);
+  updateStatus(p);
   // 站在烟雾里：全屏烟雾遮罩（修复烟内能看到外面的 bug）
   if(els.smokeFog){
     let inSmoke = false;
@@ -880,7 +1006,7 @@ export function updateHUD(){
       const {x:ex,y:ey,z:ez}=G.camera.position;
       for(const s of G.smokes){
         if(s.axis)continue;
-        const dx = ex-s.pos.x, dy = ey-s.pos.y, dz = ez-s.pos.z;
+        const dx = ex-s.pos.x, dy = (ey-s.pos.y)*s.r/(s.ry||s.r), dz = ez-s.pos.z;
         if(dx*dx+dy*dy+dz*dz < s.r*s.r){ inSmoke = true; break; }
       }
     }
@@ -903,15 +1029,22 @@ export function updateHUD(){
   els.sideTag.textContent = m.allySide==='atk' ? '进攻方' : '防守方';
 
   let t = m.tPhase - G.now;
-  if(m.phase==='buy') els.clock.textContent = `购买 ${fmtTime(t)}`;
+  if(m.training){
+    els.clock.textContent='靶场';
+    els.roundLabel.textContent=G.map.name;
+    els.sideTag.textContent='B 装备 · H 重置';
+    els.scoreAlly.textContent=p.kills;
+    els.scoreEnemy.textContent=p.stats.heads;
+  }else if(m.phase==='buy') els.clock.textContent = `购买 ${fmtTime(t)}`;
   else if(m.phase==='planted') els.clock.textContent = fmtTime(m.spike.explodeAt - G.now);
   else if(m.phase==='end') els.clock.textContent = '—';
   else els.clock.textContent = fmtTime(t);
   els.clock.classList.toggle('danger', m.phase==='planted' || (m.phase==='live' && t<20));
-  if(G.buyOpen) $('buyTimer').textContent = fmtTime(t);
+  if(G.buyOpen && !m.training) $('buyTimer').textContent = fmtTime(t);
   const sp = m.spike;
   let objective = '';
-  if(m.phase==='planted') objective = `${sp.site} 点 · SPIKE 已安放`;
+  if(m.training)objective='击杀 '+p.kills+' · 伤害 '+p.stats.damage+' · 爆头 '+p.stats.heads;
+  else if(m.phase==='planted') objective = `${sp.site} 点 · SPIKE 已安放`;
   else if(m.phase==='buy' || m.phase==='live'){
     if(sp.state==='dropped') objective = 'SPIKE 已掉落';
     else if(sp.carrier && (m.allySide==='atk' || G.observer)){
@@ -920,7 +1053,7 @@ export function updateHUD(){
   }
   els.spikeTag.textContent = objective;
   els.spikeTag.classList.toggle('hidden', !objective);
-  els.spikeTag.classList.toggle('carried', sp.state==='carried');
+  els.spikeTag.classList.toggle('carried', m.training || sp.state==='carried');
   const watching=p && !p.alive && radio && G.observerTarget?.alive;
   $('observerName').classList.toggle('hidden',!watching && !(G.observer && G.observerTarget));
   $('observerName').classList.toggle('fallen',!!watching);
@@ -969,7 +1102,7 @@ export function updateHUD(){
   els.armorNum.textContent = Math.ceil(p.armor);
   els.hpBar.style.transform = `scaleX(${clamp(p.hp/100,0,1)})`;
   els.armorBar.style.transform = `scaleX(${clamp(p.armor/50,0,1)})`;
-  els.money.textContent = `¥ ${p.money}`;
+  els.money.textContent = m.training?'无限补给':`¥ ${p.money}`;
   const aDef = AGENTS[p.agent];
   els.ultPts.textContent = `${p.ult}/${aDef.ultCost}`;
 
@@ -1040,7 +1173,7 @@ function renderAbilities(p, aDef){
     parts.push({k, def:ab.def, name:ab.def.name, n:ab.n, empty: (ab.n<=0&&!again)||onCd||suppressed, cdTxt});
   }
   const ultReady = p.ult >= aDef.ultCost || p.weapons.tour?.ammo>0;
-  const sig = parts.map(x=>`${x.k}${x.n}${x.empty}${x.cdTxt}`).join()+`x${p.ult}${ultReady}${suppressed}`;
+  const sig = p.agent+parts.map(x=>`${x.k}${x.n}${x.empty}${x.cdTxt}`).join()+`x${p.ult}${ultReady}${suppressed}`;
   if(sig===abCache) return;
   abCache = sig;
   els.abilityBox.innerHTML = parts.map(x=>
@@ -1074,5 +1207,5 @@ function renderTeamBar(){
 
 export function showLockHint(show){
   els.lockHint.classList.toggle('hidden', !show);
-  if(show) $('pauseInfo').textContent = `${G.map.name} · 回合 ${G.match.round} · ${fmtTime(G.match.tPhase-G.now)}`;
+  if(show) $('pauseInfo').textContent = G.match.training?G.map.name+' · 训练靶场':`${G.map.name} · 回合 ${G.match.round} · ${fmtTime(G.match.tPhase-G.now)}`;
 }

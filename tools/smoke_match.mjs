@@ -133,6 +133,10 @@ try {
   assert.equal((await state()).mode,'over');
   assert.equal((await state()).score.enemy,13);
   assert.ok(await page.isVisible('#endScreen'));
+  assert.equal(await page.locator('#endStats tbody tr').count(),10);
+  assert.equal(await page.locator('#endStats b').textContent(),'MVP');
+  assert.ok(await page.locator('#roundLine span').count()>0);
+  await shot('score');
   await page.click('#endScreen button');
   await page.waitForSelector('.obsBtn');
   await page.click('.obsBtn');

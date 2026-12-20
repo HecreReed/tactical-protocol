@@ -24,12 +24,21 @@ function noiseBuf(dur=0.5){
   for(let i=0;i<n;i++) d[i]=Math.random()*2-1;
   return buf;
 }
-function output(node,pos){
+export function spatialSound(pos){
+  const remote=G.controlMode;
   const listener=G.player?.alive?G.player:G.observerTarget;
-  if(!pos || !listener || !ctx.createStereoPanner){node.connect(master);return;}
-  const dx=pos.x-listener.pos.x,dz=pos.z-listener.pos.z;
+  const from=remote?.unit?.pos||listener?.pos;
+  if(!from||!pos)return {pan:0,distance:0};
+  const yaw=remote?.owner?.yaw??listener?.yaw??0;
+  const dx=pos.x-from.x,dz=pos.z-from.z;
+  return {pan:clamp((dx*Math.cos(yaw)-dz*Math.sin(yaw))/Math.max(1,Math.hypot(dx,dz)),-1,1),
+    distance:Math.hypot(dx,dz,(pos.y||0)-(from.y||0))};
+}
+
+function output(node,pos){
+  if(!pos || !ctx.createStereoPanner){node.connect(master);return;}
   const pan=ctx.createStereoPanner();
-  pan.pan.value=clamp((dx*Math.cos(listener.yaw)-dz*Math.sin(listener.yaw))/Math.max(1,Math.hypot(dx,dz)),-1,1);
+  pan.pan.value=spatialSound(pos).pan;
   node.connect(pan);pan.connect(master);
 }
 let _noise;
@@ -45,7 +54,7 @@ function playNoise({pos,dur=0.2, vol=0.3, hp=0, lp=8000, decay=0.15, delay=0}){
   if(lp<20000){ const f=ctx.createBiquadFilter(); f.type='lowpass'; f.frequency.value=lp; node.connect(f); node=f; }
   if(hp>0){ const f=ctx.createBiquadFilter(); f.type='highpass'; f.frequency.value=hp; node.connect(f); node=f; }
   node.connect(g); output(g,pos);
-  src.start(t); src.stop(t+dur+delay+0.05);
+  src.start(t); src.stop(t+dur+0.05);
 }
 function playTone({pos,f=440, f2=null, type='sine', vol=0.2, dur=0.15, delay=0}){
   if(!ctx) return;
@@ -63,7 +72,7 @@ const distVol = d => clamp(1/(1+d*0.09), 0.03, 1);
 
 export const sfx = {
   shot(cat, d=0,pos){
-    const v = distVol(d);
+    const v = distVol(pos?spatialSound(pos).distance:d);
     switch(cat){
       case 'pistol': playNoise({pos,vol:.32*v,lp:3800,decay:.09}); playTone({pos,f:190,f2:60,type:'triangle',vol:.2*v,dur:.07}); break;
       case 'smg':    playNoise({pos,vol:.26*v,lp:4200,decay:.06}); playTone({pos,f:220,f2:80,type:'square',vol:.1*v,dur:.05}); break;
@@ -78,39 +87,44 @@ export const sfx = {
   reload(){ playTone({f:800,f2:500,type:'square',vol:.06,dur:.05}); playTone({f:500,f2:900,type:'square',vol:.06,dur:.05,delay:.25}); },
   dryfire(){ playTone({f:1200,type:'square',vol:.05,dur:.03}); },
   equip(){ playNoise({vol:.06,hp:1000,decay:.05}); },
-  step(d=0,walk=false,pos){ const v=distVol(d)*(walk?0.25:1); playNoise({pos,vol:.045*v,hp:300,lp:900,decay:.05}); },
+  step(d=0,walk=false,pos){ const v=distVol(pos?spatialSound(pos).distance:d)*(walk?0.25:1); playNoise({pos,vol:.045*v,hp:300,lp:900,decay:.05}); },
   hit(){ playTone({f:1300,type:'square',vol:.09,dur:.04}); },
   headshot(){ playTone({f:1900,f2:2400,type:'square',vol:.11,dur:.07}); },
-  kill(){ playTone({f:520,f2:780,type:'sine',vol:.12,dur:.12}); playTone({f:780,f2:1040,type:'sine',vol:.1,dur:.12,delay:.08}); },
+  kill(count=1){
+    const pitch=[1,1.125,1.25,1.5,2][Math.min(5,count)-1];
+    playTone({f:520*pitch,f2:780*pitch,vol:.12,dur:.12});
+    playTone({f:780*pitch,f2:1040*pitch,vol:.1,dur:.12,delay:.08});
+    if(count===5)playTone({f:2080,f2:2600,vol:.09,dur:.36,delay:.19});
+  },
   hurt(){ playNoise({vol:.18,lp:900,decay:.12}); playTone({f:180,f2:90,type:'sawtooth',vol:.1,dur:.1}); },
-  impact(d=0){ playNoise({vol:.05*distVol(d),hp:1800,decay:.03}); },
-  spikeBeep(fast){ playTone({f:fast?1120:980,type:'square',vol:.09,dur:.07}); },
-  plantTick(){ playTone({f:700,type:'square',vol:.04,dur:.03}); },
-  planted(){ playTone({f:600,f2:900,vol:.14,dur:.2}); playTone({f:900,f2:1200,vol:.12,dur:.25,delay:.15}); },
-  defused(){ playTone({f:900,f2:1400,vol:.14,dur:.3}); },
-  explosion(d=0){ const v=distVol(d*0.4);
-    playNoise({vol:.7*v,lp:1200,decay:.9,dur:1.2}); playTone({f:60,f2:24,type:'sine',vol:.5*v,dur:1}); },
+  impact(pos){ const d=spatialSound(pos).distance; playNoise({pos,vol:.05*distVol(d),hp:1800,decay:.03}); },
+  spikeBeep(fast,pos){ playTone({pos,f:fast?1120:980,type:'square',vol:distVol(spatialSound(pos).distance)*.09,dur:.07}); },
+  plantTick(pos){ playTone({pos,f:700,type:'square',vol:distVol(spatialSound(pos).distance)*.04,dur:.03}); },
+  planted(pos){ playTone({pos,f:600,f2:900,vol:distVol(spatialSound(pos).distance)*.14,dur:.2}); playTone({pos,f:900,f2:1200,vol:distVol(spatialSound(pos).distance)*.12,dur:.25,delay:.15}); },
+  defused(pos){ playTone({pos,f:900,f2:1400,vol:distVol(spatialSound(pos).distance)*.14,dur:.3}); },
+  explosion(pos){ const d=spatialSound(pos).distance; const v=distVol(d*0.4);
+    playNoise({pos,vol:.7*v,lp:1200,decay:.9,dur:1.2}); playTone({pos,f:60,f2:24,type:'sine',vol:.5*v,dur:1}); },
   roundStart(){ playTone({f:520,vol:.1,dur:.1}); playTone({f:660,vol:.1,dur:.14,delay:.12}); },
   roundWin(){ [523,659,784,1046].forEach((f,i)=>playTone({f,vol:.12,dur:.18,delay:i*.11})); },
   roundLose(){ [392,330,262].forEach((f,i)=>playTone({f,vol:.12,dur:.22,delay:i*.13,type:'triangle'})); },
   buy(){ playTone({f:1000,f2:1400,vol:.08,dur:.08}); },
   deny(){ playTone({f:220,type:'square',vol:.07,dur:.09}); },
-  ultReady(){ [660,880,1100].forEach((f,i)=>playTone({f,vol:.1,dur:.14,delay:i*.09})); },
-  ability(){ playTone({f:700,f2:1100,type:'sine',vol:.1,dur:.15}); },
-  smokePop(d=0){ playNoise({vol:.2*distVol(d),lp:800,decay:.3}); },
-  molly(d=0){ playNoise({vol:.22*distVol(d),lp:1500,decay:.5,dur:.6}); },
-  wall(d=0){ playTone({f:200,f2:400,type:'triangle',vol:.14*distVol(d),dur:.3}); },
-  heal(){ playTone({f:880,f2:1320,vol:.08,dur:.3}); },
-  dash(){ playNoise({vol:.15,hp:600,lp:3000,decay:.2}); },
-  beamCharge(d=0){ playTone({f:300,f2:1200,type:'sawtooth',vol:.12*distVol(d),dur:1.2}); },
-  beamFire(d=0){ playNoise({vol:.5*distVol(d*0.5),lp:2000,decay:1.2,dur:1.5}); playTone({f:150,f2:50,type:'sawtooth',vol:.3*distVol(d*0.5),dur:1.4}); },
-  flashPop(d=0){ playTone({f:2400,f2:3200,type:'sine',vol:.22*distVol(d),dur:.35}); playNoise({vol:.18*distVol(d),hp:3000,decay:.12}); },
+  ultReady(pos){ [660,880,1100].forEach((f,i)=>playTone({pos,f,vol:distVol(spatialSound(pos).distance)*.1,dur:.14,delay:i*.09})); },
+  ability(pos){ playTone({pos,f:700,f2:1100,type:'sine',vol:distVol(spatialSound(pos).distance)*.1,dur:.15}); },
+  smokePop(pos){ const d=spatialSound(pos).distance; playNoise({pos,vol:.2*distVol(d),lp:800,decay:.3}); },
+  molly(pos){ const d=spatialSound(pos).distance; playNoise({pos,vol:.22*distVol(d),lp:1500,decay:.5,dur:.6}); },
+  wall(pos){ const d=spatialSound(pos).distance; playTone({pos,f:200,f2:400,type:'triangle',vol:.14*distVol(d),dur:.3}); },
+  heal(pos){ playTone({pos,f:880,f2:1320,vol:distVol(spatialSound(pos).distance)*.08,dur:.3}); },
+  dash(pos){ playNoise({pos,vol:distVol(spatialSound(pos).distance)*.15,hp:600,lp:3000,decay:.2}); },
+  beamCharge(pos){ const d=spatialSound(pos).distance; playTone({pos,f:300,f2:1200,type:'sawtooth',vol:.12*distVol(d),dur:1.2}); },
+  beamFire(pos){ const d=spatialSound(pos).distance; playNoise({pos,vol:.5*distVol(d*0.5),lp:2000,decay:1.2,dur:1.5}); playTone({pos,f:150,f2:50,type:'sawtooth',vol:.3*distVol(d*0.5),dur:1.4}); },
+  flashPop(pos){ const d=spatialSound(pos).distance; playTone({pos,f:2400,f2:3200,type:'sine',vol:.22*distVol(d),dur:.35}); playNoise({pos,vol:.18*distVol(d),hp:3000,decay:.12}); },
   blinded(){ playTone({f:3000,type:'sine',vol:.16,dur:1.4}); },
-  teleport(d=0){ playNoise({vol:.2*distVol(d),hp:400,lp:2500,decay:.3}); playTone({f:600,f2:150,type:'sine',vol:.12*distVol(d),dur:.3}); },
-  reveal(){ playTone({f:1200,f2:1600,type:'sine',vol:.1,dur:.25}); playTone({f:1600,f2:2000,type:'sine',vol:.08,dur:.2,delay:.15}); },
+  teleport(pos){ const d=spatialSound(pos).distance; playNoise({pos,vol:.2*distVol(d),hp:400,lp:2500,decay:.3}); playTone({pos,f:600,f2:150,type:'sine',vol:.12*distVol(d),dur:.3}); },
+  reveal(pos){ playTone({pos,f:1200,f2:1600,type:'sine',vol:distVol(spatialSound(pos).distance)*.1,dur:.25}); playTone({pos,f:1600,f2:2000,type:'sine',vol:distVol(spatialSound(pos).distance)*.08,dur:.2,delay:.15}); },
   revealed(){ playTone({f:500,f2:350,type:'square',vol:.08,dur:.2}); },
   barrier(){ playNoise({vol:.25,lp:1500,hp:200,decay:.5,dur:.6}); playTone({f:800,f2:200,type:'sine',vol:.12,dur:.5}); },
-  nade(d=0){ const v=distVol(d*.6); playNoise({vol:.4*v,lp:1500,decay:.4,dur:.5}); playTone({f:80,f2:30,type:'sine',vol:.25*v,dur:.4}); },
-  stun(d=0){ const v=distVol(d*.6); playNoise({vol:.3*v,lp:600,decay:.5,dur:.6}); playTone({f:55,f2:28,type:'sine',vol:.3*v,dur:.55}); },
-  suppress(d=0){ const v=distVol(d); playTone({f:1600,f2:200,type:'sawtooth',vol:.12*v,dur:.5}); playTone({f:400,f2:120,type:'square',vol:.08*v,dur:.4,delay:.1}); },
+  nade(pos){ const d=spatialSound(pos).distance; const v=distVol(d*.6); playNoise({pos,vol:.4*v,lp:1500,decay:.4,dur:.5}); playTone({pos,f:80,f2:30,type:'sine',vol:.25*v,dur:.4}); },
+  stun(pos){ const d=spatialSound(pos).distance; const v=distVol(d*.6); playNoise({pos,vol:.3*v,lp:600,decay:.5,dur:.6}); playTone({pos,f:55,f2:28,type:'sine',vol:.3*v,dur:.55}); },
+  suppress(pos){ const d=spatialSound(pos).distance; const v=distVol(d); playTone({pos,f:1600,f2:200,type:'sawtooth',vol:.12*v,dur:.5}); playTone({pos,f:400,f2:120,type:'square',vol:.08*v,dur:.4,delay:.1}); },
 };

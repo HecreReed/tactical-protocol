@@ -331,8 +331,22 @@ export function buildScenery(scene,md,walls,size,steps,maps){
     for(const side of [t,b])for(let x=l+.18;x<r;x+=2.8)
       part(x,y/2,side,.16,y,.16,wood);
   }
-  for(const [l,t,r,b,y] of md.bridges)
-    box((l+r)/2,y-.175,(t+b)/2,r-l,.35,b-t,wood);
+  for(const [l,t,r,b,y] of md.bridges){
+    const x=(l+r)/2,z=(t+b)/2,w=r-l,d=b-t;
+    box(x,y-.175,z,w,.35,d,wood);
+    if(!cloud)continue;
+    part(x,y-.36,z,w,.02,d,0x465b72,0,0,lit);
+    const alongX=w>d,length=Math.max(w,d),span=Math.min(w,d);
+    const bays=Math.ceil(length/3.5),step=length/bays;
+    for(let i=0;i<bays;i++){
+      const a=(i+.5)*step-length/2;
+      part(x+(alongX?a:0),y-.38,z+(alongX?0:a),alongX?step-.09:span-.16,.02,alongX?span-.16:step-.09,0x27394d,0,0,lit);
+      for(const sign of [-1,1]){
+        const cross=sign*span*.31;
+        part(x+(alongX?a:cross),y-.406,z+(alongX?cross:a),alongX?step*.78:.115,.042,alongX?.115:step*.78,0x94edff,0,0,lit);
+      }
+    }
+  }
   for(const [l,t,r,b,y] of [...md.platforms,...md.bridges]){
     const x=(l+r)/2,z=(t+b)/2,w=r-l,d=b-t;
     part(x,y-.016,z,w+.04,.042,d+.04,roof);

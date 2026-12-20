@@ -1,6 +1,7 @@
+import {canAssist,reviveTick} from './rescue.js';
 import { G } from './state.js';
 import { V3, rayAABB, dist2d, yawTo, pitchTo, angDiff, clamp, rand, pick, gauss, deg, dirFromYawPitch } from './utils.js';
-import { curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyePos, losBlocked, updateBodyPose, rayWalls } from './combat.js';
+import { canDamage,overdriveActive,fireOverdrive,curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyePos, losBlocked, updateBodyPose, rayWalls } from './combat.js';
 import { sameFloor, findPath, inSite, nearestWp, pathClear, snapToNav, navDistance, atNavGoal } from './map.js';
 import { useAbility, botCast } from './abilities.js';
 import { removeDrop } from './effects.js';
@@ -36,6 +37,7 @@ export function initBotAI(ent, i){
 export function resetBotRound(ent){
   const a = ent.ai; if(!a) return;
   a.path = []; a.pathI = 0; a.goal = null; a.hold = null; a.holdLook = null;
+  a.helping=null;a.helpRepath=0;
   a.target = null; a.lastSeenAt = -9; a.burstLeft = 0; a.acqT = 0;
   a.flags = {}; a.abGate = 0; a.rotated = false;
   a.stuckT = 0; a.sideUntil = 0; a.state = 'wait'; a.stageAt = 0;
@@ -127,7 +129,7 @@ function weaponUpkeep(bot){
   const a = bot.ai;
   const disabled=G.now<bot.abilityState.primaryDisabledUntil;
   if(disabled && bot.slot==='primary')bot.slot='secondary';
-  if(a.target) return;
+  if(a.target || overdriveActive(bot) || (['tour','hunter'].includes(bot.slot) && curWeapon(bot).ammo>0)) return;
   // 空闲时机装填：脱战 1.6s 且弹匣不满
   const w = curWeapon(bot);
   const memoryThreat = estimatedContact(bot);
@@ -145,13 +147,16 @@ function weaponUpkeep(bot){
 }
 
 // ---------- 感知 ----------
-function findTarget(bot){
-  if(bot.abilityState.duel?.until>G.now && bot.abilityState.duel.target.alive && !losBlocked(eyePos(bot),eyePos(bot.abilityState.duel.target)))return bot.abilityState.duel.target;
+export function findTarget(bot){
   if(G.now < (bot.flashUntil||0) || G.now < bot.ai.disengageUntil) return null;
+  const duel=bot.abilityState.duel;
+  if(duel?.until>G.now && duel.target.alive){
+    return canDamage(duel.target,bot) && !losBlocked(eyePos(bot),eyePos(duel.target))?duel.target:null;
+  }
   const eye = eyePos(bot);
   let best = null, bestScore = -Infinity;
   for(const e of G.ents){
-    if(!e.alive || e.team === bot.team) continue;
+    if(e.team===bot.team || !canDamage(e,bot))continue;
     const d = dist2d(bot.pos, e.pos);
     if(d > 55) continue;
     const ty = yawTo(bot.pos, e.pos);
@@ -210,7 +215,7 @@ function lookaheadTarget(bot, path, pathI){
       if((wp.x-prev.x)*(prev.x-before.x)+(wp.z-prev.z)*(prev.z-before.z)<=0)break;
     }
     if(G.zones.some(z=>z.dps>0&&z.owner?.team!==bot.team&&G.now<z.until &&
-        (z.type==='orbital'||sameFloor(bot.pos,z.pos)) && dist2d(wp,z.pos)<z.r+1.2))break;
+        sameFloor(bot.pos,z.pos) && dist2d(wp,z.pos)<z.r+1.2))break;
     if(pathClear(from,wp,.45))best=i;
   }
   return path[best];
@@ -313,7 +318,7 @@ function followPath(bot, dt, sprint=true){
   bot.stepAcc += spd*dt;
   if(bot.stepAcc > 2.8 && !bot.walking && !bot.crouch){
     bot.stepAcc = 0;
-    if(G.player?.alive) sfx.step(dist2d(bot.pos,G.player.pos),false,bot.pos);
+    sfx.step(0,false,bot.pos);
     G.hooks.noise?.(bot.pos, bot);
   }
   return false;
@@ -382,6 +387,7 @@ function blindMove(bot,dt){
     const px = Math.cos(bot.yaw), pz = -Math.sin(bot.yaw);
     const spd = moveSpeed(bot)*.8;
     bot.vel.x = px*a.strafeDir*spd; bot.vel.z = pz*a.strafeDir*spd;
+    if(G.now<bot.abilityState.dismissUntil || overdriveActive(bot))return;
     if(G.now>=w.nextFire && !w.reloadEnd && Math.random()<dt && w.ammo>0 && w.def.cat!=='melee'){
       w.nextFire=G.now+w.def.fi;w.ammo--;fireShot(bot, dirFromYawPitch(bot.yaw+gauss()*.5, gauss()*.2), w.def, deg(6));
     }
@@ -396,8 +402,9 @@ function combatUpdate(bot, dt){
   const w = curWeapon(bot);
   const d = dist2d(bot.pos, t.pos);
 
+  const beam=overdriveActive(bot);
   // 拼刀：没有任何子弹时持刀直冲目标
-  if(w.def.cat==='melee' && bot.knifeUlt<=0){
+  if(!beam && w.def.cat==='melee' && bot.knifeUlt<=0){
     const ty0 = yawTo(bot.pos, t.pos);
     bot.yaw += angDiff(bot.yaw, ty0) * Math.min(1, dt*10);
     bot.pitch += (pitchTo(eyePos(bot), eyePos(t)) - bot.pitch) * Math.min(1, dt*10);
@@ -438,7 +445,7 @@ function combatUpdate(bot, dt){
   bot.pitch += (tp - bot.pitch) * Math.min(1, dt*aimSpd);
 
   // 换弹时后撤拉开
-  if(w.reloadEnd){
+  if(!beam && w.reloadEnd){
     if(G.now >= w.reloadEnd){
       const need = w.def.mag - w.ammo, take = Math.min(need, w.reserve);
       w.ammo += take; w.reserve -= take; w.reloadEnd = 0;
@@ -479,7 +486,11 @@ function combatUpdate(bot, dt){
     bot.vel.z = pz*a.strafeDir*spd;
   } else { bot.vel.x *= .25; bot.vel.z *= .25; }   // 急停开枪（配合首发精准更狠）
 
-  if(w.def.cat!=='melee' && w.ammo<=0 && !w.reloadEnd){
+  if(!beam && w.def.cat!=='melee' && w.ammo<=0 && !w.reloadEnd){
+    if(['hunter','tour'].includes(bot.slot) && bot.weapons.primary?.ammo && !(G.now<bot.abilityState.primaryDisabledUntil)){
+      bot.slot='primary';
+      return;
+    }
     const sec = bot.weapons.secondary;
     const reloadSafe = isReloadSafe({ammo:1,mag:w.def.mag,visibleEnemies:1,
       recentDamageAge:G.now-bot.lastDamaged,coverDistance:nearbyCoverDistance(bot),
@@ -499,8 +510,8 @@ function combatUpdate(bot, dt){
     else { bot.slot='knife'; }   // 全空：拔刀拼命
   }
 
-  if(G.now < a.reactAt || w.reloadEnd || G.now<bot.abilityState.dismissUntil) return;
-  if(G.now >= w.nextFire && w.ammo > 0){
+  if(G.now < a.reactAt || (!beam && w.reloadEnd) || G.now<bot.abilityState.dismissUntil) return;
+  if(beam || (G.now >= w.nextFire && w.ammo > 0)){
     if(Math.abs(angDiff(bot.yaw,ty))>Math.atan2(.6,d)+.04 || Math.abs(tp-bot.pitch)>.14)return;
     // 队友穿过枪线时停火，侧移寻找射击角度。
     const dx=aimP.x-eye.x,dz=aimP.z-eye.z;
@@ -514,6 +525,7 @@ function combatUpdate(bot, dt){
       bot.vel.x=Math.cos(bot.yaw)*a.strafeDir*2;bot.vel.z=-Math.sin(bot.yaw)*a.strafeDir*2;
       return;
     }
+    if(beam){fireOverdrive(bot,dirFromYawPitch(bot.yaw,bot.pitch));return;}
     if(a.burstLeft <= 0){
       if(G.now < a.burstPause) return;
       const closeBonus = d < 12 ? 4 : 0;
@@ -611,6 +623,8 @@ export function botAbilities(bot){
   const recent=G.now-a.lastSeenAt<2;
   const allies=G.ents.filter(e=>e.team===bot.team&&e.alive&&!e.channel&&e.pos.distanceTo(bot.pos)<14);
   const patient=allies.filter(e=>e.hp<76 && e.healQueue<=0 && (e===bot || !losBlocked(eyePos(bot),eyePos(e)))).sort((x,y)=>x.hp-y.hp)[0];
+  if(inCombat && ['neon','chamber'].includes(bot.agent) && bot.ult>=AGENTS[bot.agent].ultCost && cast('x',point,t))return;
+  if(bot.slot==='tour' && curWeapon(bot).ammo>0)return;
   switch(bot.agent){
     case 'sage':
       if(!inCombat && G.corpses.some(c=>c.ent.team===bot.team && !c.ent.alive && c.pos.distanceTo(bot.pos)<9) && cast('x'))return;
@@ -777,6 +791,61 @@ function escapeZone(bot,zone){
   bot.vel.z = a.escape.dir.z*speed;
 }
 
+export function assistBot(bot,dt){
+  const a=bot.ai,sp=G.match.spike;
+  const eligible=e=>e.ai && e.alive && !e.channel && !e.ai.target && G.now>=e.flashUntil &&
+    G.now-e.lastDamaged>1 && !(e===sp.carrier && inSite(e.pos)) && !e.abilityState.duel && G.now>= (e.abilityState.dismissUntil||0);
+  const stop=()=>{
+    if(bot.channel==='revive')G.hooks.stopChannel?.(bot);
+    if(a.helping){a.helping=null;a.path=[];a.pathPending=null;a.goal=null;a.nextThink=0;}
+    return false;
+  };
+  if(a.target || (bot.channel && bot.channel!=='revive') || G.now-bot.lastDamaged<1 ||
+    (sp.state==='planted' && sideOf(bot)==='def' && sp.explodeAt-G.now<14))return stop();
+  const captive=G.ents.find(e=>e.team===bot.team && e.alive && e.abilityState.cocoon?.active);
+  if(captive && eligible(bot)){
+    const eye=eyePos(bot),aim=captive.abilityState.cocoon.pos;
+    const w=curWeapon(bot);
+    if(eye.distanceTo(aim)<25 && !losBlocked(eye,aim) && w.ammo>0 && w.def.cat!=='melee' && !findTarget(bot)){
+      a.state='rescue';
+      bot.yaw=yawTo(eye,aim);bot.pitch=pitchTo(eye,aim);
+      bot.vel.x=bot.vel.z=0;
+      if(overdriveActive(bot))fireOverdrive(bot,aim.clone().sub(eye).normalize());
+      else if(!w.reloadEnd && G.now>=w.nextFire){
+        w.nextFire=G.now+w.def.fi;w.ammo--;
+        if(w.id==='headhunter')bot.ab.q.n=w.ammo;
+        fireShot(bot,aim.clone().sub(eye).normalize(),w.def,0);
+      }
+      a.nextThink=0;
+      return true;
+    }
+  }
+  const ally=G.ents.find(e=>e.alive && e.team===bot.team && e.channel==='downed' &&
+    e.abilityState.downedUntil>G.now+3-(bot.rescue?.elapsed||0) && bot.pos.distanceTo(e.pos)<14);
+  if(!ally || G.ents.some(e=>e!==bot && e.rescue?.ally===ally))return stop();
+  if(!bot.channel){
+    if(!eligible(bot))return stop();
+    const nearest=G.ents.filter(e=>e.team===bot.team && eligible(e)).sort((u,v)=>u.pos.distanceTo(ally.pos)-v.pos.distanceTo(ally.pos))[0];
+    if(nearest!==bot)return stop();
+  }
+  const threat=findTarget(bot);
+  if(threat){a.nextThink=0;return stop();}
+  if(canAssist(bot,ally) && bot.grounded){
+    bot.vel.x=bot.vel.z=0;
+    a.state='revive';a.helping=ally;
+    if(reviveTick(bot,ally,dt))stop();
+    return true;
+  }
+  if(bot.channel)return stop();
+  if(a.helping!==ally || G.now>=a.helpRepath){
+    a.helping=ally;a.goal=ally.pos.clone();a.helpRepath=G.now+.65;
+    setPath(bot,a.goal);
+  }
+  if(a.path.length)followPath(bot,dt,true);
+  else moveDirect(bot,ally.pos,dt,true);
+  return true;
+}
+
 // ---------- 主循环 ----------
 export function updateBots(dt){
   const m = G.match;
@@ -788,13 +857,14 @@ export function updateBots(dt){
         bot.abilityState.cloveReviveUntil-G.now<4 && bot.ult>=AGENTS.clove.ultCost) useAbility(bot,'x');
     if(bot.isPlayer || !bot.alive){ if(!bot.isPlayer) updateBodyPose(bot); continue; }
     if(m.phase==='end') break;
-    if(bot.channel==='downed'){
+    if(bot.channel==='downed'||bot.channel==='cocoon'){
       bot.vel.x = bot.vel.z = 0;
       moveEntity(bot,dt);
       updateBodyPose(bot);
       continue;
     }
     const a = bot.ai;
+    if(a.target && !canDamage(a.target,bot)){a.target=null;a.burstLeft=0;}
     if(a.pathPending && pathBudget>0) setPath(bot,a.pathPending);
     if(m.phase==='buy'){
       // 防守方开局立刻前往点位架枪（像真人一样提前就位）；进攻方在天幕内自由活动
@@ -832,7 +902,7 @@ export function updateBots(dt){
 
     // 技能区躲避：优先级最高
     const dz = G.zones.find(z=>z.dps>0 && z.owner?.team!==bot.team &&
-      !(z.healOwner && z.owner===bot) && dist2d(bot.pos,z.pos)<z.r+.6 && (z.type==='orbital'||sameFloor(bot.pos,z.pos)));
+      !(z.healOwner && z.owner===bot) && dist2d(bot.pos,z.pos)<z.r+.6 && sameFloor(bot.pos,z.pos));
     if(dz || (a.escape && a.escape.until>G.now && a.escape.zone.until>G.now)){
       if(bot.channel) G.hooks.stopChannel?.(bot);
       escapeZone(bot,dz||a.escape.zone);
@@ -845,6 +915,7 @@ export function updateBots(dt){
     a.escape = null;
     if(G.now<bot.flashUntil){
       a.target=null;
+      if(bot.channel==='revive')G.hooks.stopChannel?.(bot);
       // 致盲不打断已开始的安放或拆包，仍由原判定检查距离和落地状态。
       if(bot.channel==='plant')G.hooks.plantTick(bot,dt);
       else if(bot.channel==='defuse')G.hooks.defuseTick(bot,dt);
@@ -853,6 +924,9 @@ export function updateBots(dt){
     }
     if(G.now<bot.dashUntil){moveEntity(bot,dt);updateBodyPose(bot);continue;}
     weaponUpkeep(bot);
+    if(assistBot(bot,dt)){
+      moveEntity(bot,dt);updateBodyPose(bot);continue;
+    }
 
     a.nextThink -= dt;
     if(a.nextThink <= 0){
@@ -1355,7 +1429,7 @@ function moveDirect(bot, goal, dt, sprint=true){
   }
   bot.vel.x=mx*spd; bot.vel.z=mz*spd;
   bot.stepAcc += spd*dt;
-  if(bot.stepAcc > 2.8 && !bot.walking && !bot.crouch){ bot.stepAcc=0; if(G.player?.alive) sfx.step(dist2d(bot.pos,G.player.pos),false,bot.pos); G.hooks.noise?.(bot.pos, bot); }
+  if(bot.stepAcc > 2.8 && !bot.walking && !bot.crouch){ bot.stepAcc=0; sfx.step(0,false,bot.pos); G.hooks.noise?.(bot.pos, bot); }
 }
 
 // 目标通路被可破坏的技能墙堵死时，瞄准挡路的一段。购买光幕不参与。
@@ -1380,6 +1454,7 @@ function clearRoute(bot,dt){
   bot.yaw+=angDiff(bot.yaw,yaw)*Math.min(1,dt*14);
   bot.pitch*=Math.max(0,1-dt*12);
   if(G.now>=w.nextFire && Math.abs(angDiff(bot.yaw,yaw))<.1){
+    if(overdriveActive(bot)){fireOverdrive(bot,heading);return true;}
     w.nextFire=G.now+w.def.fi;
     w.ammo--;
     if(w.id==='headhunter')bot.ab.q.n=w.ammo;

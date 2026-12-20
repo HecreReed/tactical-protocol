@@ -1,3 +1,6 @@
+import {startTraining,updateTraining} from './training.js';
+import {startStats,finishStats} from './matchStats.js';
+import {canAssist,reviveTick} from './rescue.js';
 import { issueOrder } from './radio.js';
 import * as THREE from 'three';
 import { G } from './state.js';
@@ -18,9 +21,10 @@ let spikeMesh = null, nextBeep = 0;
 
 function shuffle(a){ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
 
-export function startMatch(agentKey, observer=false){
+export function startMatch(agentKey, observer=false,training=false){
   G.observer = observer;
   const m = G.match = {
+    training,
     target: G.settings.quick ? 5 : 13,
     round: 0, phase: 'buy', tPhase: 0,
     score: { ally: 0, enemy: 0 },
@@ -53,7 +57,7 @@ export function startMatch(agentKey, observer=false){
     G.ents.push(player);
     initAbilities(player);
 
-    const allyAgents = shuffle(AGENT_LIST.filter(a=>a!==agentKey)).slice(0,4);
+    const allyAgents = shuffle(AGENT_LIST.filter(a=>a!==agentKey)).slice(0,training?1:4);
     allyAgents.forEach((ag,i)=>{
       const b = makeEnt({ name:AGENTS[ag].displayName, team:'ally', agent:ag });
       initAbilities(b); initBotAI(b, i);
@@ -72,7 +76,10 @@ export function startMatch(agentKey, observer=false){
 
   buildSpikeMesh();
   hookUp();
-  startRound();
+  if(training){
+    G.report=null;
+    startTraining();
+  }else startRound();
 }
 
 function buildSpikeMesh(){
@@ -104,6 +111,7 @@ export function startRound(){
   }
   G.report = { dealt:{}, taken:{} };
   m.round++;
+  startStats(m,G.ents);
   m.phase = 'buy';
   m.tPhase = G.now + (m.target===5 ? 15:30);
   m.rotateCall = null;
@@ -136,6 +144,7 @@ export function startRound(){
     e.pos.copy(sp.pos); e.vel.set(0,0,0);
     e.yaw = sp.yaw; e.pitch = 0;
     e.grounded = true; e.ads = false; e._zoneDmg = 0; e.speedMul = 1;
+    e.roundKills=0;
     e.crouch = false; e.channel = null; e.rescue=null; e.scopeToggle = false;
     e.slowUntil = 0; e.stimUntil = 0; e.healQueue = 0; e.dashUntil = 0;
     if(!e.alive){
@@ -256,6 +265,7 @@ function onDeath(victim, killer){
     if(G.smokeMode?.ring) removeMesh(G.smokeMode.ring);
     G.smokeMode = null;
   }
+  if(m.training)return;
   // drop spike
   if(m.spike.state==='carried' && m.spike.carrier===victim){
     m.spike.state = 'dropped';
@@ -325,7 +335,7 @@ function tickAction(ent, action, dt){
   const key = action==='plant' ? 'prog' : 'defProg';
   const before = sp[key];
   const done = advanceAction(sp,ent,action,dt);
-  if(Math.floor(sp[key]*4) > Math.floor(before*4)) sfx.plantTick();
+  if(Math.floor(sp[key]*4) > Math.floor(before*4)) sfx.plantTick(action==='plant'?ent.pos:sp.pos);
   return done;
 }
 
@@ -354,7 +364,7 @@ function plantSpike(ent){
   ent.ult = Math.min(9, ent.ult+1);
   // plant bonus
   for(const e of G.ents) if(sideOf(e)==='atk') e.money = Math.min(ECONOMY.max, e.money + ECONOMY.plant);
-  sfx.planted();
+  sfx.planted(m.spike.pos);
   G.hooks.banner?.('SPIKE 已安放', '45 秒后引爆', 2.5);
   nextBeep = G.now + .5;
   checkElimination();
@@ -367,7 +377,7 @@ function defuseTick(ent, dt){
     m.spike.state = 'defused';
     spikeMesh.visible = false;
     ent.ult = Math.min(9, ent.ult+1);
-    sfx.defused();
+    sfx.defused(m.spike.pos);
     endRound('def', 'Spike 已拆除');
   }
 }
@@ -381,7 +391,7 @@ export function stopChannel(ent){
 
 function dropItem(spike){
   const m=G.match,p=G.player;
-  if(!p?.alive || p.channel || m.phase!=='live')return;
+  if(!p?.alive || p.channel || m.training || m.phase!=='live')return;
   if(spike && m.spike.carrier===p){
     Object.assign(m.spike,{state:'dropped',carrier:null,claimer:null,ignoreUntil:G.now+1.5});
     m.spike.pos.copy(dropPosition(p.pos));
@@ -396,17 +406,12 @@ function dropItem(spike){
 
 function assistNearby(p,holding,dt){
   const near=pos=>atNavGoal(p.pos,pos,2.3) && !losBlocked(eyePos(p),V3(pos.x,pos.y+.3,pos.z));
-  const ally=G.ents.find(e=>e!==p&&e.team===p.team&&e.alive&&e.channel==='downed'&&near(e.pos));
-  if(p.channel==='revive' && (!holding || p.rescue?.ally!==ally))stopChannel(p);
+  const ally=G.ents.find(e=>canAssist(p,e));
+  if(p.channel==='revive' && (!holding || !p.grounded || p.rescue?.ally!==ally))stopChannel(p);
   if(ally){
-    if(holding && p.grounded){
-      p.channel='revive';
-      p.rescue ||= {ally,elapsed:0};
-      p.rescue.elapsed+=dt;
-      if(p.rescue.elapsed+1e-9>=3){
-        ally.hp=100;ally.channel=null;ally.abilityState.nullCmdUntil=0;
-        stopChannel(p);G.hooks.hudMsg?.('已扶起 '+ally.name);return true;
-      }
+    if(holding && reviveTick(p,ally,dt)){
+      G.hooks.interactTip?.(null);
+      return true;
     }
     G.hooks.interactTip?.('按住 [F] 扶起 '+ally.name,p.channel,(p.rescue?.elapsed||0)/3);
     return true;
@@ -434,7 +439,7 @@ function assistNearby(p,holding,dt){
 // player interact (F)
 function playerInteract(p, dt){
   const m = G.match;
-  if(p.channel==='downed' || G.castMode || G.smokeMode || G.buyOpen || G.menuOpen){
+  if(p.channel==='downed' || p.channel==='cocoon' || G.castMode || G.smokeMode || G.buyOpen || G.menuOpen){
     stopChannel(p);
     return;
   }
@@ -501,6 +506,7 @@ function endRound(winnerSide, reason){
   G.hooks.interactTip?.(null);
 
   const winnerTeam = m.allySide===winnerSide ? 'ally' : 'enemy';
+  finishStats(m,G.ents,winnerTeam,reason);
   m.score[winnerTeam]++;
   const loserTeam = winnerTeam==='ally' ? 'enemy' : 'ally';
   m.loss[winnerTeam] = 0;
@@ -521,6 +527,7 @@ export function updateGame(dt){
   const m = G.match;
   if(!m || m.phase==='select' || m.phase==='over') return;
 
+  if(m.training){updateTraining(dt);return;}
   if(m.revivePending && (m.phase==='live' || m.phase==='planted')){
     m.revivePending=G.ents.some(canRevive);
     checkElimination();
@@ -531,14 +538,14 @@ export function updateGame(dt){
     const remain = m.spike.explodeAt - G.now;
     if(G.now >= nextBeep){
       const fast = remain < 10;
-      sfx.spikeBeep(fast);
+      sfx.spikeBeep(fast,m.spike.pos);
       nextBeep = G.now + (remain<5? .18 : fast? .4 : remain<25? .7 : 1);
       spikeMesh.core.material.color.setHex(spikeMesh.core.material.color.getHex()===0xff4655?0xffd040:0xff4655);
     }
     if(remain <= 0){
       m.spike.state = 'exploded';
       explosionFX(m.spike.pos);
-      sfx.explosion(G.player? dist2d(m.spike.pos, G.player.pos):0);
+      sfx.explosion(m.spike.pos);
       for(const e of G.ents){
         if(e.alive && e.pos.distanceTo(m.spike.pos) < 12) { e.hp = 0; e.alive = false; e.deaths++;
           if(e.mesh){ e.mesh.rotation.x = -Math.PI/2; e.mesh.position.y=e.pos.y+.25; }
@@ -630,6 +637,20 @@ export function armorRefund(){
 }
 
 // buying API used by HUD
+export function supplyWeapon(mate,id,request=false){
+  const p=G.player,def=WIDE(id);
+  if(!p || G.match?.phase!=='buy' || !mate?.ai || mate.team!==p.team || !G.ents.includes(mate) ||
+    !def || ['melee','pistol'].includes(def.cat))return false;
+  const payer=request?mate:p,receiver=request?p:mate;
+  if(receiver.weapons.primary || payer.money<def.cost)return false;
+  payer.money-=def.cost;
+  receiver.weapons.primary=makeWeapon(id);
+  if(receiver.isPlayer)switchSlot(receiver,'primary');
+  else receiver.slot='primary';
+  sfx.buy();
+  return true;
+}
+
 export function tryBuyWeapon(id){
   const p = G.player, m = G.match;
   if(!p || m.phase!=='buy') return false;

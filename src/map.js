@@ -235,6 +235,10 @@ function wallTexture(){
   return wt;
 }
 const fts = {};
+export function clearTextureCache(){
+  wt=ct=mt=null;
+  for(const key of Object.keys(fts))delete fts[key];
+}
 function floorTexture(theme='stone'){
   if(fts[theme]) return fts[theme];
   const c=document.createElement('canvas');c.width=256;c.height=256;
@@ -572,6 +576,16 @@ export function colQuery(minx, minz, maxx, maxz){
 
 export function groundAt(x,z,ceiling){
   return dropPosition(V3(x,ceiling,z));
+}
+
+export function bridgeAt(x,z){
+  return G.map?.data?.bridges?.find(([l,t,r,b])=>x>=l && x<=r && z>=t && z<=b);
+}
+
+export function tacticalPoint(x,z,level){
+  const bridge=bridgeAt(x,z);
+  if(!bridge)return groundAt(x,z,3.25);
+  return groundAt(x,z,level?bridge[4]:bridge[4]-.4);
 }
 
 export function sameFloor(a,b,limit=1.25){

@@ -405,12 +405,52 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 @media(max-width:1100px) and (min-width:601px){#radio{left:232px}#radioHint{bottom:130px;left:155px}}
 @media(max-height:675px) and (min-width:601px){#radio{top:49%;left:230px}#radioHint{bottom:130px;left:155px}}
 @media(max-width:600px){#radio{padding:10px 12px;left:10px}#radioHint{bottom:155px;left:10px}}
+#smokeMap{max-height:98vh;overflow:auto}
+#floorSwitch{display:flex;gap:6px;margin-bottom:8px}
+#floorSwitch button{flex:1;padding:7px;background:#182938;color:#c4dbea;border:1px solid #3e566a;cursor:pointer}
+#floorSwitch button[aria-pressed=true]{color:#071725;background:#68ebda;border-color:#68ebda;font-weight:700}
+#statusClock{position:absolute;top:24%;left:50%;transform:translateX(-50%);padding:7px 14px;background:#0c182de8;color:#8ef4f4;border-left:3px solid;font-size:14px;font-weight:bold;white-space:nowrap;font-variant-numeric:tabular-nums}
+#statusClock.urgent{color:#ffae82}
+#reloadLine{position:absolute;top:calc(50% + 32px);left:calc(50% - 25px);width:50px;height:3px;background:#000a}
+#reloadLine i{display:block;height:100%;background:#79ffe9;transform-origin:left}
+#squadShop{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));gap:5px;margin-top:10px}
+#squadShop button{display:flex;align-items:center;text-align:left;gap:8px;padding:6px 9px;letter-spacing:0}
+#squadShop img{width:30px;height:30px;object-fit:cover}
+#squadShop strong{color:var(--gold);margin-left:auto}
+#squadShop small{display:block;color:#9dbdd1}
+#squadShop button.selected{border-color:var(--teal);background:#113939}
+#supplyTip{font-size:12px;color:#8cd3cb;margin:6px 0}
+#endScreen{overflow:auto;padding:16px 0;justify-content:flex-start}
+#endScreen .big{margin-top:auto;font-size:clamp(30px,6vh,58px)}
+#endScreen #newMatch{margin:16px 0 auto}
+#endStats{width:min(720px,96vw);font-size:clamp(11px,2vw,14px);font-variant-numeric:tabular-nums}
+#endStats table{border-collapse:collapse;width:100%;text-align:right;margin-bottom:10px}
+#endStats td,#endStats th{padding:clamp(4px,.8vh,10px) .45em;border-bottom:1px solid #354656}
+#endStats td:first-child,#endStats th:first-child{text-align:left}
+#endStats tr.ally td:first-child{color:var(--teal)}
+#endStats tr.enemy td:first-child{color:#ff8391}
+#endStats .self{background:#1b3645}
+#endStats b{color:var(--gold)}
+#endStats small{color:#a2c0cd}
+#roundLine{display:flex;gap:3px;margin-bottom:10px;flex-wrap:wrap}
+#roundLine span{flex:1;min-width:18px;padding:4px 0;font-size:11px;text-align:center;background:var(--teal);color:#14212d;font-weight:bold}
+#roundLine .enemy{background:#ff7489}
+#rangeEntry{cursor:pointer;background:#142b35;border:1px solid #42717a;color:#80f5e1;font-size:14px;letter-spacing:1px;padding:10px 0}
+#rangeEntry:hover{background:#22535c}
+#rangeTools h3{font-size:15px;color:var(--gold);margin:16px 0 8px}
+#rangeTools p{font-size:13px;color:#9abecb;margin-top:12px}
+.kitGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(97px,1fr));gap:5px}
+#buyMenu .kitGrid button{display:flex;align-items:center;justify-content:center;padding:4px 2px;gap:6px}
+#buyMenu .kitGrid button[aria-pressed=true]{background:#165057;border-color:var(--teal);color:#bafff3}
+.kitGrid img{width:32px;height:32px;object-fit:cover}
+.kitGrid.guns button{flex-direction:column}
+.kitGrid.guns svg{width:88px;height:30px}
 </style>
 <script type="importmap">
 {
   "imports": {
     "three": "./vendor/three/three.module.min.js",
-    "tactical-protocol": "./dist/game-ENQR6XU4.js"
+    "tactical-protocol": "./dist/game-UR5GOHP2.js"
   }
 }
 </script>
@@ -419,6 +459,8 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 <div id="app"></div>
 
 <div id="hud" class="hidden">
+  <div id="statusClock" class="hidden"></div>
+  <div id="reloadLine" class="hidden"><i></i></div>
   <div id="radio" class="hidden"><strong>小队指令</strong><small>Z 收起</small><div id="commandList"></div></div>
   <div id="radioHint" class="hidden"><kbd>Z</kbd><span id="radioLabel"></span></div>
   <div id="topbar">
@@ -472,11 +514,13 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 
 <div id="buyMenu" class="hidden">
   <header>
-    <h1><span id="buySide"></span> · 购买阶段</h1><span id="buyTimer">0:30</span>
+    <h1><span id="buySide"></span><span id="shopLabel"> · 购买阶段</span></h1><span id="buyTimer">0:30</span>
     <span id="buyMoney">¥ 800</span>
-    <button id="buyClose">关闭 [B]</button>
+    <button id="rangeExit" class="hidden">退出靶场</button><button id="buyClose">关闭 [B]</button>
     <button id="buyReady">提前开局 [Enter]</button>
   </header>
+  <div id="rangeTools" class="hidden"></div>
+  <div id="squadShop"></div><div id="supplyTip"></div>
   <div class="buyCols">
     <div id="buyWeapons"></div>
     <div id="buyRight"></div>
@@ -511,6 +555,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
       <div id="diffBtns"></div>
       <div class="setBtns" id="quickModes"><button class="sel">标准 · 13 胜</button><button>快速 · 5 胜</button></div>
       <div id="touchNote">手机推荐观战，参赛请用电脑键鼠</div>
+      <button id="rangeEntry">训练靶场　·　自由换枪与特工</button>
       <div class="stepBtns"><button id="toAgents">选择特工 →</button><button class="obsBtn ghost">观战 AI 对局</button></div>
     </div>
   </div>
@@ -556,6 +601,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 
 <div id="smokeMap" class="hidden">
   <h2>🛰️ 空降烟幕 — 战术地图</h2>
+  <div id="floorSwitch" class="hidden"><button data-level="0">L0 地道</button><button data-level="1">L1 天桥</button></div>
   <canvas id="smokeMapCanvas" width="460" height="460"></canvas>
   <div id="smokeMapInfo"></div>
 </div>
@@ -566,7 +612,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 
 <div id="endScreen" class="overlay hidden">
   <div class="big" id="endTitle">胜利</div>
-  <div class="sub" id="endSub"></div>
+  <div class="sub" id="endSub"></div><div id="endStats"></div>
   <button id="newMatch">再 来 一 局</button>
 </div>
 

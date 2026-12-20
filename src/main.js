@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { G } from './state.js';
-import { buildMap } from './map.js';
+import { buildMap, clearTextureCache } from './map.js';
 import { clearRoundFX, initFX, updateFX, pulseBarriers } from './effects.js';
 import { initAudio } from './audio.js';
 import { initHUD, showAgentSelect, updateHUD, renderMinimapStatic, showLockHint, setBuyOpen } from './hud.js';
@@ -119,13 +119,14 @@ function initPointerLock(){
       catch { allowFreeLook(); }
     }
   }
-  function resume(){
+  function resume(lock=true){
     if(!G.paused) return;
     G.paused = false;
     last = performance.now();
     showLockHint(false);
-    request();
+    if(lock)request();
   }
+  G.hooks.resume=resume;
   G.hooks.requestLock = request;
   G.hooks.pause = pause;
   el.addEventListener('click', ()=>{ if(!G.freeLook) request(); });
@@ -155,7 +156,7 @@ function stepFrame(dt){
   if((++frameNo&1)===0)G.renderer.shadowMap.needsUpdate=true;
   updateGame(dt);
   if(G.player)updatePlayer(dt);else if(G.observer)updateObserver(dt);
-  updateBots(dt);
+  if(!G.match.training)updateBots(dt);
   if(G.match.phase==='live' || G.match.phase==='planted'){
     updateProjectiles(dt);
     updateDeployables(dt);
@@ -191,10 +192,10 @@ window.render_game_to_text = () => {
   const spikePos=spike?.carrier?.pos || spike?.pos;
   const payload={
     coordinateSystem:'x east-west, y up, z north-south; positions are world meters',
-    mode:G.match?.phase||'agent-select',map:G.map?.id||null,
+    mode:G.match?.training?'training':G.match?.phase||'agent-select',map:G.map?.id||null,
     allySide:G.match?.allySide||null,radio:G.radioOpen,order:G.match?.directive?.label||null,
     paused:G.paused,buyOpen:G.buyOpen,menuOpen:G.menuOpen,locked:G.locked,freeLook:G.freeLook,
-    remaining:Math.max(0,+((G.match?.tPhase||0)-G.now).toFixed(2)),
+    remaining:G.match?.training?null:Math.max(0,+((G.match?.tPhase||0)-G.now).toFixed(2)),
     observer:G.observerTarget?{id:G.observerTarget.id,firstPerson:!!G.spectatingEnt}:null,
     target:G.match?.target,score:G.match?.score||null,round:G.match?.round||0,time:G.now,
     spike:spike?{state:spike.state,site:spike.site,
@@ -217,9 +218,10 @@ window.render_game_to_text = () => {
         pathIndex:e.ai.pathI,pathLength:e.ai.path.length,stuck:+(e.ai.stuckT||0).toFixed(2),
         contact:+(e.ai.contactMemory?.confidence||0).toFixed(2),targetId:e.ai.target?.id||null,
         channel:e.channel||null}:null})),
+    training:G.match?.training?{kills:player.kills,damage:player.stats.damage,heads:player.stats.heads}:null,
     equipped:G.castMode?.def.type||null,
     utilities:G.utilities.items.map(u=>({id:u.id,type:u.type,team:u.team,hp:u.hp,active:u.active,
-      position:u.foot?{x:u.foot.x,y:u.foot.y,z:u.foot.z}:undefined})),
+      position:u.foot||u.pos})),
   };
   return JSON.stringify(payload);
 };
@@ -231,14 +233,14 @@ function boot(){
   initPlayerInput();
   initPointerLock();
 
-  function play(mapId,agentKey,observer){
+  function play(mapId,agentKey,observer,training=false){
     if(started)return;
     initAudio();
     buildMap(G.scene, mapId);
     buildLights(G.map.data);
     renderMinimapStatic();
     warmUpFX();
-    startMatch(agentKey, observer);
+    startMatch(agentKey, observer,training);
     last = performance.now();
     started = true;
     if(!observer) setBuyOpen(true);
@@ -246,7 +248,7 @@ function boot(){
   }
   showAgentSelect(play);
   G.hooks.resetMatch=mode=>{
-    const args=[G.map.id,G.player?.agent,G.observer];
+    const args=[G.map.id,G.player?.agent,G.observer,G.match.training];
     started=false;
     releaseInput();
     document.exitPointerLock?.();
@@ -263,6 +265,7 @@ function boot(){
       }
     });
     for(const obj of resources)obj.dispose();
+    clearTextureCache();
     sun?.shadow.dispose(); sun=null;
     delete G.scene.userData.transit;
     G.scene.clear();G.scene.add(G.camera);initFX(G.scene);

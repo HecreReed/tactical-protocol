@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { G, sens } from './state.js';
 import { V3, clamp, dirFromYawPitch, gauss, deg, lerp } from './utils.js';
 import { SKINS, AGENTS, reloadSeconds } from './config.js';
-import { curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyeH, eyePos, traceRay, applyDamage, rayWalls } from './combat.js';
+import { overdriveActive,fireOverdrive,curWeapon, moveSpeed, moveEntity, fireShot, meleeAttack, eyeH, eyePos, traceRay, applyDamage, rayWalls } from './combat.js';
 import { useAbility, startCast, confirmCast, cancelCast, steerControlledUnit, castHint, aimPoint, smokePoint, AIM_RANGE, SCOUT_EQUIP } from './abilities.js';
 import { groundAt } from "./map.js";
 import { tracer, spawnSmoke, removeMesh } from './effects.js';
@@ -442,12 +442,8 @@ export function updatePlayer(dt){
   const fan = w.id==='classic' && G.mouse.rmb && !p.knifeUlt && !p.arrowUlt && !p.rocketUlt;
   if(!canShoot || w.reloadEnd || !w.ammo) w.burst=0;
   if(canShoot && (G.mouse.lmb || fan || w.burst>0)){
-    if(G.now<(p.abilityState?.overdriveUntil||0)&&(p.resources?.energy||0)>0){
-      if(G.now>=w.nextFire){
-        w.nextFire=G.now+.1;p.resources.energy=Math.max(0,p.resources.energy-2);
-        const dir=dirFromYawPitch(p.yaw,p.pitch);
-        fireShot(p,dir,{name:'Overdrive',cat:'ult',dmg:{0:{h:54,b:18,l:15}},pellets:1},deg(.08),{sndCat:'ult',color:0x58b8ff});
-      }
+    if(overdriveActive(p)){
+      fireOverdrive(p,dirFromYawPitch(p.yaw,p.pitch));
     } else if(p.knifeUlt > 0){
       if(G.now >= w.nextFire){
         w.nextFire = G.now + .33;
@@ -474,8 +470,7 @@ export function updatePlayer(dt){
         tracer(o.clone().addScaledVector(dir,1.2), end, 0x80c0ff);
         sfx.shot('ult', 0);
         if(bestEnt){
-          applyDamage(bestEnt, bestPart==='h'?180:90, p, '猎杀之矢', bestPart);
-          G.hooks.hitmarker?.(bestPart==='h', false);
+          if(applyDamage(bestEnt,bestPart==='h'?180:90,p,'猎杀之矢',bestPart)==='hit')G.hooks.hitmarker?.(bestPart==='h',false);
         }
         p.arrowUlt--;
         P.vmKick = .09;
@@ -549,7 +544,7 @@ export function updatePlayer(dt){
         if(sm.key==='e' && !ent.abCd.e) ent.abCd.e=G.now+sm.cd;
         ent.ab[sm.key].n--;P.equipUntil=G.now+.24;
         G.hooks.refreshBuy?.();
-        sfx.smokePop(pt.distanceTo(p.pos));
+        sfx.smokePop(pt);
         removeMesh(sm.ring);
         G.smokeMode = null;
       }
