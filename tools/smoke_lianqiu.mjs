@@ -38,15 +38,31 @@ try{
 
   assert.equal((await state()).map,'lianqiu');
   await shot('spawn');
-  await pose(-24,0,14,0,.16);await shot('bridge');
-  await pose(-34,3,0,-.98,.08);await shot('deck');
-  await pose(1,0,23,.75,.1);await shot('train');
-  await pose(28,0,13,-.49,.17);await shot('water');
-  await pose(-37,0,-19,0,.19);await shot('a');
-  await pose(39,0,-15,-.13,.13);await shot('b');
+  await pose(-40,0,14,0,.16);await shot('bridge');
+  await pose(-50,3,0,-.98,.08);await shot('deck');
+  await pose(1,0,33,.75,.1);await shot('train');
+  await pose(44,0,16,-.49,.17);await shot('water');
+  await pose(-53,0,-29,0,.19);await shot('a');
+  await pose(55,0,-25,-.13,.13);await shot('b');
+  await pose(-.5,0,15,0,.12);await shot('square');
+  await pose(-11,0,16,.49,.05);await shot('coffee');
+  await pose(9,0,22);await shot('avenue');
   await key('e');
   assert.deepEqual(await page.locator('#floorSwitch button').allTextContents(),['L0 湖岸','L1 彩虹桥']);
-  await shot('smoke');await key('e');
+  await shot('smoke');
+  const rect=await page.locator('#smokeMapCanvas').boundingBox();
+  await page.mouse.click(rect.x+rect.width*(.5+76/176),rect.y+rect.height*.5);
+  await key('e');await step(1600);
+  const smoke=await page.evaluate(async()=>{
+    const {G}=await import('tactical-protocol');
+    return G.smokes[0]?.ground.toArray();
+  });
+  assert.ok(smoke && Math.abs(smoke[0]-76)<.6 && Math.abs(smoke[2])<.6,'smoke at east wall');
+  await pose(68,0,-2,-Math.PI/2);
+  await page.keyboard.down('w');await step(2900);await page.keyboard.up('w');
+  const edge=await page.evaluate(async()=>(await import('tactical-protocol')).G.player.pos.x);
+  assert.ok(edge>79 && edge<80,'east side bounds '+edge);
+  await shot('east');
   await key('b');await click('#rangeExit');
   await checkPlants(page,'AB');
   assert.deepEqual(errors,[]);

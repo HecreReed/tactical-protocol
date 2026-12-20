@@ -20,7 +20,7 @@ import { sfx, setVolume } from './audio.js';
 const $ = id => document.getElementById(id);
 let els = {};
 let mmStatic = null;
-const mapSpan=()=>G.map.data.levels?96:WORLD;
+const mapSpan=()=>G.map.data.levels?96:(G.map.data.span??WORLD);
 function drawFloor(g,level,size){
   g.fillStyle='#0c141c';g.fillRect(0,0,size,size);
   g.save();g.translate(size/2,size/2);g.scale(size/mapSpan(),size/mapSpan());
@@ -432,9 +432,9 @@ function markLevels(g,map){
 
 function drawMapPreview(map){
   const canvas = $('mapPreview'), ctx = canvas.getContext('2d');
-  const k = canvas.width/WORLD;
+  const span=map.span??WORLD, k=canvas.width/span;
   ctx.setTransform(k,0,0,k,canvas.width/2,canvas.height/2);
-  ctx.clearRect(-WORLD/2,-WORLD/2,WORLD,WORLD);
+  ctx.clearRect(-span/2,-span/2,span,span);
   if(map.levels)previewFloors(ctx,map);
   else drawLayout(ctx,map);
   $('agentSelect').dataset.map=map.id;

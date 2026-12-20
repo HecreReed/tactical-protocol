@@ -5,7 +5,6 @@ import { V3, rayAABB, raySphere, segHitsSphere, clamp, gauss, rand } from './uti
 import { WIDE } from './config.js';
 import { WORLD } from './mapData.js';
 import { colQuery } from './map.js';
-const LIM = WORLD/2 - .5;
 import { screenHit,tracer, impactFX, bloodFX, muzzleFX, addMesh, spawnDrop } from './effects.js';
 import { sfx } from './audio.js';
 import { damageUtility } from './abilityRuntime.js';
@@ -142,7 +141,7 @@ export function moveEntity(ent, dt){
     if(ent.vel.y < 0) ent.vel.y = 0;
     ent.grounded = true;
   } else ent.grounded = p.y - floorY < .05;
-  // bounds safety
+  const LIM=(G.map?.data?.span??WORLD)/2-.5;
   p.x = clamp(p.x, -LIM, LIM);
   p.z = clamp(p.z, -LIM, LIM);
 }

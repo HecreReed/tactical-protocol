@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { G } from '../src/state.js';
 import { V3 } from '../src/utils.js';
 import { moveEntity, rayWalls } from '../src/combat.js';
-import { MAPS, inSite, tacticalPoint, pathClear, dropPosition, buildColliders, buildNav, findPath, navDistance, snapToNav } from '../src/map.js';
+import { MAPS, inSite, tacticalPoint, pathClear, dropPosition, buildColliders, buildColliderGrid, buildNav, findPath, navDistance, snapToNav } from '../src/map.js';
 
 const NEW_IDS=['chongqing','meridian','lianqiu','iceberg','ballast','solstice','cloudline','zx'];
 
@@ -221,17 +221,59 @@ test('Lianqiu tram cover, shallow crossing and rainbow bridge use the same layou
   for(const [x,z] of md.campus.trams){
     assert.ok(rayWalls(V3(x,1.6,z+4),V3(0,0,-1),7)<3);
   }
-  for(const level of [0,1])assert.equal(tacticalPoint(-24,0,level).y,level*3);
+  for(const level of [0,1])assert.equal(tacticalPoint(-40,0,level).y,level*3);
   const walk=(x,y,z,dx,dz,d)=>{
     const ent={pos:V3(x,y,z),vel:V3(dx*5,0,dz*5)};
     for(let i=0;i<12*d;i++)moveEntity(ent,1/60);
     assert.ok(ent.pos.distanceTo(V3(x+dx*d,y,z+dz*d))<.05,ent.pos.toArray().join(','));
   };
-  walk(-24,0,4,0,-1,16);
-  walk(-37,3,1.45,1,0,21);
-  walk(28,0,14,0,-1,28);
-  walk(22,0,1,1,0,11);
-  assert.equal(rayWalls(V3(53,1.6,14),V3(0,0,-1),38),38);
-  assert.equal(inSite(V3(-38,0,-22)),'A');
-  assert.equal(inSite(V3(38,0,-18)),'B');
+  walk(-40,0,4,0,-1,24);
+  walk(-53,3,1.45,1,0,21);
+  walk(44,0,20,0,-1,40);
+  walk(38,0,1,1,0,11);
+  assert.equal(rayWalls(V3(69,1.6,22),V3(0,0,-1),48),48);
+  assert.equal(inSite(V3(-54,0,-32)),'A');
+  assert.equal(inSite(V3(54,0,-28)),'B');
+});
+
+test('Lianqiu extends both sidelines and keeps the buy barriers across the entire court',()=>{
+  const md=MAPS.find(m=>m.id==='lianqiu');
+  install(md);
+  G.map.data=md;
+  G.colGrid=buildColliderGrid(G.colliders,md.span);
+  try{
+    for(const {rect:[l,,r]} of md.barriers)assert.ok(l<=-80 && r>=80);
+    for(const s of [-1,1]){
+      const player={pos:V3(s*68,0,-2),vel:V3(s*5,0,0)};
+      for(let i=0;i<180;i++)moveEntity(player,1/60);
+      assert.ok(Math.abs(s*player.pos.x-79.62)<.01);
+      assert.equal(rayWalls(V3(s*71,1.6,-2),V3(s,0,0),14),9);
+      assert.ok(findPath(V3(s*77,0,0),V3(0,0,56)).length);
+    }
+    for(const site of Object.values(md.sites)){
+      const path=findPath(point3(md.spawns.atk[0]),point3(site.plant));
+      const distance=path.slice(1).reduce((sum,p,i)=>sum+p.distanceTo(path[i]),0);
+      assert.ok(distance>100 && distance<130);
+    }
+  }finally{G.colGrid=null;}
+});
+
+test('Lianqiu plaza alternates low and full cover between two straight 48 m lanes',()=>{
+  const md=MAPS.find(m=>m.id==='lianqiu');
+  G.map={data:md};G.dynColliders=[];
+  G.colliders=buildColliders(md,md.open);
+  const shot=(x,y,z,d)=>rayWalls(V3(x,y,z),V3(0,0,-1),d);
+  assert.equal(shot(0,1.64,6,12),4.75);
+  assert.equal(shot(-15,1.64,12,8),2);
+  assert.equal(shot(16,1.64,-4,8),2);
+  assert.equal(shot(-5,1,13,5),2);
+  assert.equal(shot(-5,1.64,13,5),5);
+  for(const x of [-9,9]){
+    for(const offset of [-.65,0,.65]){
+      assert.equal(shot(x+offset,1.18,24,48),48);
+      const ent={pos:V3(x+offset,0,24),vel:V3(0,0,-5)};
+      for(let i=0;i<48*12;i++)moveEntity(ent,1/60);
+      assert.ok(ent.pos.distanceTo(V3(x+offset,0,-24))<.01);
+    }
+  }
 });

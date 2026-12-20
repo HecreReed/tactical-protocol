@@ -2,7 +2,6 @@ import * as THREE from "three";
 import { G } from "./state.js";
 import { V3, rayAABB, dist2d } from "./utils.js";
 import { MAPS as NEW_MAPS, WORLD } from "./mapData.js";
-const HALF = WORLD/2;
 import { buildScenery, surfaceTheme } from './scenery.js';
 
 export const MAPS = NEW_MAPS;
@@ -22,7 +21,8 @@ export function levelAt(y,map=G.map.data){
 
 export function inAnyOpen(x,z){return G.map.openRects.some(r=>inRect(x,z,r));}
 
-function buildWalls(open){
+function buildWalls(open,span=WORLD){
+  const HALF=span/2;
   const isOpen=(x,z)=>open.some(r=>inRect(x,z,r));
   const boxes=[];
   for(let z=-HALF;z<HALF;z+=1){let rs=null;
@@ -46,7 +46,7 @@ function buildStairBoxes(s){
 // 从地图数据构建碰撞体（外墙 + 内墙 + 平台 + 桥面 + 楼梯 + 箱子）
 export function buildColliders(md, open){
   const colliders=[];
-  for(const b of buildWalls(open)) colliders.push(b);
+  for(const b of buildWalls(open,md.span)) colliders.push(b);
   for(const[x1,z1,x2,z2,h,y=0]of(md.innerWalls||[])) colliders.push({min:V3(x1,y,z1),max:V3(x2,y+h,z2)});
   for(const[x1,z1,x2,z2,h]of(md.platforms||[])) colliders.push({min:V3(x1,0,z1),max:V3(x2,h,z2),walkable:true});
   for(const[x1,z1,x2,z2,y]of(md.bridges||[])) colliders.push({min:V3(x1,y-.35,z1),max:V3(x2,y,z2),walkable:true});
@@ -73,7 +73,8 @@ export function buildNav(md, colliders){
   const overlapsM = (b,x,z)=> x>b.min.x-MARGIN && x<b.max.x+MARGIN && z>b.min.z-MARGIN && z<b.max.z+MARGIN;
 
   // ---- 碰撞体分桶（空间哈希）：大世界下加速楼层采样与 LOS ----
-  const BS = 5, BN = Math.ceil(WORLD/BS)+1;
+  const span=md.span??WORLD, HALF=span/2;
+  const BS = 5, BN = Math.ceil(span/BS)+1;
   const buckets = new Map();
   const bkey = (bx,bz)=> bx*1000+bz;
   for(const b of colliders){
@@ -432,12 +433,13 @@ function letterTexture(ch,color){
 export function buildMap(scene, mapId){
   const md = MAPS.find(m=>m.id===mapId)||MAPS[0];
   const open = md.open.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
-  const walls = buildWalls(open);
+  const span=md.span??WORLD;
+  const walls = buildWalls(open,span);
   const colliders=buildColliders(md,open);
   const floor=floorTexture(surfaceTheme(md.id));
-  floor.repeat.set(26,26);
+  floor.repeat.setScalar(26*span/WORLD);
   floor.anisotropy=8;
-  buildScenery(scene,md,walls,WORLD,buildStairBoxes,{
+  buildScenery(scene,md,walls,span,buildStairBoxes,{
     wall:wallTexture(),crate:crateTexture(),metal:metalTexture(),floor,
     letter:key=>letterTexture(key,'#ffd47a'),
   });
@@ -448,7 +450,7 @@ export function buildMap(scene, mapId){
   for(const [x,z,s] of md.crates) mmExtra.push({x1:x-s/2,z1:z-s/2,x2:x+s/2,z2:z+s/2,type:'crate'});
 
   G.colliders = colliders;
-  G.colGrid = buildColliderGrid(colliders);
+  G.colGrid = buildColliderGrid(colliders,span);
 
   // 自动生成网格导航图
   const nav = buildNav(md, colliders);
@@ -568,8 +570,8 @@ export function pathClear(a,b, margin=.45){
 }
 
 // ---- 运行时碰撞体空间网格：moveEntity / rayWalls / pathClear 加速 ----
-export function buildColliderGrid(colliders){
-  const BS = 6, BN = Math.ceil(WORLD/BS) + 2;
+export function buildColliderGrid(colliders,span=WORLD){
+  const HALF=span/2, BS = 6, BN = Math.ceil(span/BS) + 2;
   const map = new Map();
   const key = (bx,bz)=> bx*1000+bz;
   for(const b of colliders){
@@ -581,7 +583,7 @@ export function buildColliderGrid(colliders){
       map.get(k).push(b);
     }
   }
-  return { BS, BN, map, key };
+  return { HALF, BS, BN, map, key };
 }
 let _qStamp = 0;
 const _qOut = [];
@@ -589,6 +591,7 @@ export function colQuery(minx, minz, maxx, maxz){
   const grid = G.colGrid;
   _qOut.length = 0;
   if(!grid){ for(const b of G.colliders) _qOut.push(b); return _qOut; }
+  const {HALF}=grid;
   _qStamp++;
   const x0=Math.max(0,Math.floor((minx+HALF)/grid.BS)), x1=Math.min(grid.BN-1,Math.floor((maxx+HALF)/grid.BS));
   const z0=Math.max(0,Math.floor((minz+HALF)/grid.BS)), z1=Math.min(grid.BN-1,Math.floor((maxz+HALF)/grid.BS));

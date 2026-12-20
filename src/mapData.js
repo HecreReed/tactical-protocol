@@ -1,6 +1,7 @@
 import {lianqiu} from './lianqiu.js';
 import {shanghaiZX} from './zx.js';
 const MAPS=[];
+export const WORLD=140;
 
 function room(x1, z1, x2, z2){ return [x1, z1, x2, z2]; }
 
@@ -307,7 +308,7 @@ function site(rect,plant,stage,entry,retake,...holds){
   return {rect,plant,stage,entry,retake,holds};
 }
 function arena({id,name,desc,colors,rooms,lanes,targets,innerWalls=[],roofs=[],platforms,
-  bridges,steps,crates,levels,campus,sightlines=[],defenseSpawns,supportPosts=[],postLooks={},tunnels=[],attack=[0,56],defense=[0,-56],gates=[44,-13]}){
+  bridges,steps,crates,levels,campus,span=WORLD,sightlines=[],defenseSpawns,supportPosts=[],postLooks={},tunnels=[],attack=[0,56],defense=[0,-56],gates=[44,-13]}){
   const [top,mid,bot,sun,accent]=colors;
   const sky={top,mid,bot,fog:0xacc4cf,fogFar:245,sun,sunPos:[-45,65,21],hemi:[0xe4ecff,0x585560]};
   const sites={},stages={},smokePoints={},chokes={},atkHolds={},defPostList=[];
@@ -327,11 +328,12 @@ function arena({id,name,desc,colors,rooms,lanes,targets,innerWalls=[],roofs=[],p
   }
   const squad=([x,z,...height])=>[0,-4,4,-8,8].map(dx=>[x+dx,z+Number(Math.abs(dx)>5),...height]);
   const spawns={atk:squad(attack),atkYaw:0,def:defenseSpawns??squad(defense),defYaw:Math.PI};
-  const barriers=gates.map((z,i)=>({rect:[-69,z-1,69,z+1],side:i?'def':'atk'}));
+  const edge=span/2-1;
+  const barriers=gates.map((z,i)=>({rect:[-edge,z-1,edge,z+1],side:i?'def':'atk'}));
   const corridors=lanes.map(([width,...path])=>corridor(path,width));
   const stairs=steps.map(([x1,z1,x2,z2,dir,h,base=0,rails=false])=>({x1,z1,x2,z2,dir,h,base,rails}));
   MAPS.push({...makeMap({id,name,desc,sky,accent,wallTone:0xb8ccdb,rooms,corridors,innerWalls,roofs,
-    platforms,bridges,stairs,crates,spawns,sites,stages,chokes,smokePoints,atkHolds,defPostList,barriers}),levels,tunnels,sightlines,campus});
+    platforms,bridges,stairs,crates,spawns,sites,stages,chokes,smokePoints,atkHolds,defPostList,barriers}),levels,tunnels,sightlines,campus,span});
 }
 
 // 外环连近点，内环高架通往纵深双点。中央空井迫使队伍分流。
@@ -519,6 +521,5 @@ arena({
     [9,32,2.4,2,1],[-7,23,2,1,0],[36,7,2,2,0],[-44,7,3,2,0]],
 });
 arena(shanghaiZX(site));
-export const WORLD=140;
 export { MAPS };
 export default MAPS;

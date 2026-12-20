@@ -1,7 +1,7 @@
 import * as T from 'three';
 
 export function buildCampus(scene,md,{part,box,solid,lit,texture,rnd,rock}){
-  const {stations,loop,ponds,pavilions,trams,islands}=md.campus;
+  const {east,south,stations,loop,ponds,pavilions,trams,islands,props}=md.campus;
   const cream=0xffedc7,brick=0xb45e42,teal=0x226b68,slate=0x35475a,red=0xd73322,gold=0xffc65b;
   const cyl=new T.CylinderGeometry(.5,.5,1,16),globe=new T.SphereGeometry(.5,20,12);
   const post=(x,y,z,d,h,col)=>part(x,y,z,d,h,d,col,0,0,solid,cyl);
@@ -71,16 +71,16 @@ export function buildCampus(scene,md,{part,box,solid,lit,texture,rnd,rock}){
   }
   // 以连续裙楼封边，塔钟和穹顶分别标识西院、东岸。
   for(const s of [-1,1]){
-    for(let i=-4;i<=4;i++){
-      const x=i*14.2;
-      building(x-7,-s*49-6,x+7,-s*49+6,7+Math.floor(rnd()*3)*3,x>37?2:i%2?0:1);
+    for(let i=-5;i<=5;i++){
+      const x=i*15;
+      building(x-7.45,-s*(south+7)-6,x+7.45,-s*(south+7)+6,7+Math.floor(rnd()*3)*3,x>50?2:i%2?0:1);
     }
-    for(let i=-3;i<=3;i++)building(68*s-6,i*12-6,68*s+6,i*12+5.9,7+rnd()*5,s>0?2:0);
+    for(let i=-5;i<=5;i++)building((east+7)*s-6,i*12-6,(east+7)*s+6,i*12+5.9,7+rnd()*5,s>0?2:0);
     for(const axis of [false,true]){
-      const x=axis?s*61:0,z=axis?0:s*42;
-      part(x,2,z,axis?.2:122,4,axis?84:.2,0xb29977);
-      part(x,3.9,z,axis?.55:122,.28,axis?84:.55,cream);
-      for(let i=-40;i<=40;i+=4)part(x+(axis?0:i),2,z+(axis?i:0),.39,4,.39,cream);
+      const x=axis?s*east:0,z=axis?0:s*south,extent=axis?south:east;
+      part(x,2,z,axis?.2:2*east,4,axis?2*south:.2,0xb29977);
+      part(x,3.9,z,axis?.55:2*east,.28,axis?2*south:.55,cream);
+      for(let i=-extent;i<=extent;i+=4)part(x+(axis?0:i),2,z+(axis?i:0),.39,4,.39,cream);
     }
   }
   const clock=texture(256,256,(g,w,h)=>{
@@ -89,18 +89,18 @@ export function buildCampus(scene,md,{part,box,solid,lit,texture,rnd,rock}){
     for(let i=0;i<12;i++){g.rotate(Math.PI/6);g.fillRect(-4,-106,8,18);}
     g.rotate(.93);g.fillRect(-4,-82,8,92);g.rotate(-2);g.fillRect(-6,-58,12,64);
   });
-  box(-44,14,-30,5,14,5,brick);
-  for(const y of [10,16,21])part(-44,y,-30,5.65,.38,5.65,cream);
+  box(-60,14,-40,5,14,5,brick);
+  for(const y of [10,16,21])part(-60,y,-40,5.65,.38,5.65,cream);
   for(let j=0;j<4;j++){
     const a=j*Math.PI/2;
-    panel(-44+2.52*Math.sin(a),18.5,-30+2.52*Math.cos(a),3.6,3.6,clock,a);
+    panel(-60+2.52*Math.sin(a),18.5,-40+2.52*Math.cos(a),3.6,3.6,clock,a);
   }
-  part(-44,24,-30,8,6.2,8,teal,Math.PI/4,0,solid,new T.ConeGeometry(.5,1,4));
-  post(-44,27,-30,.19,3,gold);
-  post(28,13,-31,8,4,cream);
-  post(28,14.82,-31,8.45,.4,gold);
-  part(28,15,-31,8.2,8.4,8.2,teal,0,0,solid,globe);
-  post(28,19.5,-31,.52,1.6,gold);
+  part(-60,24,-40,8,6.2,8,teal,Math.PI/4,0,solid,new T.ConeGeometry(.5,1,4));
+  post(-60,27,-40,.19,3,gold);
+  post(44,13,-41,8,4,cream);
+  post(44,14.82,-41,8.45,.4,gold);
+  part(44,15,-41,8.2,8.4,8.2,teal,0,0,solid,globe);
+  post(44,19.5,-41,.52,1.6,gold);
 
   // 水面仅没过脚踝，桥下可穿行。
   const water=texture(1024,768,(g,w,h)=>{
@@ -120,6 +120,110 @@ export function buildCampus(scene,md,{part,box,solid,lit,texture,rnd,rock}){
     for(let i=0;i<48;i++){
       const x=l+.5+rnd()*(r-l-1),z=t+.5+rnd()*(b-t-1);
       part(x,.099,z,.2+rnd()*1.6,.009,.035,0xadf3e6,rnd()*.2,0,lit);
+    }
+  }
+  // 喷泉周围铺设同心石环，通往两座车站的路面留出直线视野。
+  const copper=0xb76f39,ink=0x164347,stone=0xd9cdb9;
+  const brass=new T.MeshStandardMaterial({metalness:.28,roughness:.29});
+  const fineRing=new T.TorusGeometry(1,.058,8,64);
+  const inlay=new T.TorusGeometry(1,.012,6,64).rotateX(Math.PI/2);
+  const marker=label('双 湖 广 场','TWIN LAKES   /   PLAZA');
+  const wayfinding=[-1,1].map(side=>texture(512,256,(g,w,h)=>{
+    g.fillStyle='#133d43';g.fillRect(0,0,w,h);
+    g.fillStyle='#eece8a';g.fillRect(0,0,w,9);g.fillRect(0,246,w,10);
+    g.textAlign='center';g.font='bold 34px sans-serif';g.fillText('双湖广场   /   PLAZA',256,54);
+    g.font='bold 48px sans-serif';g.fillStyle='#fff6dc';
+    g.fillText(side>0?'←  A    红豆庭院':'红豆庭院    A  →',256,125);
+    g.fillText(side>0?'水镇    B  →':'←  B    水镇',256,206);
+    g.fillStyle='#76ada2';g.fillRect(36,151,440,2);
+  }));
+  for(const radius of [6.15,6.55,7.1])part(0,.018,0,radius,.48,radius,radius===6.55?teal:copper,0,0,solid,inlay);
+  for(const s of [-1,1]){
+    for(const x of [7.62,10.35])part(x*s,.012,0,.15,.015,47,teal);
+    for(let z=-23;z<=23;z+=2)part(7.94*s,.014,z,.17,.017,.82,0xe2ae5d);
+  }
+  const boards={
+    coffee:label('湖 畔 咖 啡','LAKESIDE   /   COFFEE','#7e3423'),
+    books:label('水 岸 书 屋','BOOKS   &   PRINT','#144753'),
+    kiosk:label('环 湖 线','LOOP    /    TICKETS'),
+  };
+  for(const [kind,l,t,r,b,h] of props){
+    const x=(l+r)/2,z=(t+b)/2,w=r-l,d=b-t;
+    if(kind==='pool'){
+      box(x,h/2,z,w,h,d,stone);
+      part(x,.14,z,w+.06,.26,d+.06,slate);
+      part(x,.64,z,w+.04,.35,d+.04,teal);
+      part(x,.85,z,w+.14,.07,d+.14,copper);
+      part(x,h+.02,z,w-.58,.036,d-.58,0xbbefff,0,0,lake);
+      // 各喷口分相位出水，弹道仅与石台碰撞。
+      const drops=new T.BufferAttribute(new Float32Array(16*18*3),3).setUsage(T.DynamicDrawUsage);
+      const jets=new T.Points(new T.BufferGeometry().setAttribute('position',drops),
+        new T.PointsMaterial({size:.085,color:0xc7fbff,toneMapped:false}));
+      jets.position.set(x,h+.035,z);jets.userData.detail=true;
+      jets.geometry.boundingSphere=new T.Sphere(new T.Vector3(),3.7);
+      scene.add(jets);
+      scene.userData.transit=time=>{
+        for(let i=0;i<16;i++){
+          const a=i*Math.PI/8,dx=Math.cos(a),dz=Math.sin(a),height=i%2?.64:.96;
+          const phase=time/Math.sqrt(8*height/9.81)+i*.37;
+          for(let j=0;j<18;j++){
+            const u=(phase+j/18)%1,radius=1.73+u*1.65;
+            drops.setXYZ(i*18+j,radius*dx,4*height*u*(1-u),radius*dz);
+          }
+        }
+        drops.needsUpdate=true;
+      };
+      scene.userData.transit(0);
+    }else if(kind==='spire'){
+      box(x,h/2,z,w,h,d,ink);
+      for(const y of [1.22,1.45,3.45,3.72])part(x,y,z,w+.15,.105,d+.15,gold,0,0,brass);
+      for(const s of [-1,1]){
+        panel(x,2.45,z+s*(d/2+.015),w-.2,.81,marker,s>0?0:Math.PI);
+        panel(x+s*(w/2+.015),2.45,z,d-.2,.81,marker,s*Math.PI/2);
+      }
+      part(x,5.17,z,2.17,2.17,2.17,gold,0,0,brass,globe);
+      for(let j=0;j<3;j++)part(x,5.25,z,1.59,2.37,1.2,gold,j*Math.PI/3,.73,brass,fineRing);
+    }else if(kind==='flowers'){
+      box(x,h*.41,z,w,h*.82,d,stone);
+      part(x,.13,z,w+.07,.24,d+.07,slate);
+      part(x,h*.77,z,w+.15,.11,d+.15,cream);
+      part(x,h*.91,z,w-.09,h*.18,d-.09,0x40673a);
+      for(let i=0;i<36;i++){
+        const a=l+.22+rnd()*(w-.44),c=t+.22+rnd()*(d-.44);
+        part(a,h,c,.3,.17,.29,0x609046,i,0,solid,rock);
+        part(a,h+.13,c,.14,.11,.13,[0xffb95e,0xff937c,0xffead7][i%3],i,0,solid,rock);
+      }
+    }else if(kind==='guide'){
+      box(x,h/2,z,w,h,d,ink);
+      for(const s of [-1,1]){
+        panel(x,h*.54,z+s*(d/2+.015),w*.93,h*.83,wayfinding[s>0?1:0],s>0?0:Math.PI);
+        part(x+s*(w/2-.05),h/2,z,.13,h,d+.05,copper);
+      }
+      part(x,h-.03,z,w+.27,.13,d+.22,cream);
+    }else if(kind==='bench'){
+      const along=w>d;
+      box(x,.42,z,w,.84,d,0x686057);
+      for(let j=-2;j<=2;j++)part(x+(along?0:j*.254),.94,z+(along?j*.254:0),along?w:.23,.2,along?.23:d,0xc98a53);
+      for(const s of [-1,1])part(x+(along?s*1.66:0),.53,z+(along?0:s*1.66),along?.15:w+.03,1.04,along?d+.03:.15,teal);
+    }else{
+      const color=kind==='coffee'?0x9e432c:teal;
+      box(x,h/2,z,w,h,d,color);
+      part(x,h-.14,z,w+.39,.23,d+.39,ink);
+      part(x,.18,z,w+.09,.32,d+.09,slate);
+      for(const s of [-1,1]){
+        const edge=z+s*(d/2+.02);
+        part(x,1.5,edge,w-.45,1.27,.06,0x1f333c);
+        part(x,.95,edge,w-.27,.16,.3,cream);
+        for(let i=0;i<14;i++){
+          const u=l+w*(i+.5)/14;
+          part(u,h-.34,edge,w/14-.01,.36,.32,i%2?cream:color);
+          if(kind==='books')for(let j=0;j<3;j++)
+            part(u,1.18+j*.37,edge+s*.04,.34,.29,.08,[cream,brick,teal,gold][(i+3*j)%4]);
+          else part(u,1.74,edge+s*.04,.23,.38,.06,i%3?0x32575d:0xa46938);
+        }
+        panel(x,h-.71,edge+s*.1,2.9,.8,boards[kind],s>0?0:Math.PI);
+        panel(x+s*(w/2+.02),h*.55,z,d*.93,d*.3,boards[kind],s*Math.PI/2);
+      }
     }
   }
   function tree(x,y,z,h,pink){
@@ -142,19 +246,20 @@ export function buildCampus(scene,md,{part,box,solid,lit,texture,rnd,rock}){
     for(let n=0;n<16;n++)part(l+rnd()*(r-l),1.51,t+rnd()*(b-t),.36,.25,.32,n%4?0x8fba52:0xffda86,n,0,solid,rock);
   }
   for(const s of [-1,1]){
-    for(let x=-57;x<=57;x+=8)tree(x,4,43*s,3+rnd()*4,x<-25&&s>0);
-    for(let z=-38;z<40;z+=9)tree(62*s,4,z,3+rnd()*4,s<0);
+    for(let x=4-east;x<east;x+=8)tree(x,4,(south+1)*s,3+rnd()*4,x<-25&&s>0);
+    for(let z=4-south;z<south;z+=9)tree((east+1)*s,4,z,3+rnd()*4,s<0);
   }
   // 彩虹桥的侧拱沿桥面外缘排布，保留桥下净空。
-  for(const z of [-2.06,2.06]){
+  const [left,back,right,front]=md.bridges[0];
+  for(const z of [back-.06,front+.06]){
     for(let j=0;j<23;j++){
-      const x=-37.5+j;
+      const x=left+.5+j;
       part(x,2.85,z,1,.35,.16,[red,0xef932d,gold,0x399c83,0x5395c0,0x7763a7][Math.floor(j/4)]);
     }
     for(let i=0;i<24;i++){
       const x=i-11.5;
-      part(x-26.5,3.22+3.5*(1-(x/12)**2),z,1.22,.23,.23,red,0,Math.atan(-7*x/144));
-      if(i%2===0)part(x-26.5,3.1+1.75*(1-(x/12)**2),z,.05,3.5*(1-(x/12)**2),.05,cream);
+      part(x+(left+right)/2,3.22+3.5*(1-(x/12)**2),z,1.22,.23,.23,red,0,Math.atan(-7*x/144));
+      if(i%2===0)part(x+(left+right)/2,3.1+1.75*(1-(x/12)**2),z,.05,3.5*(1-(x/12)**2),.05,cream);
     }
   }
   // 道床、线路和站牌共用一组坐标。
@@ -165,7 +270,7 @@ export function buildCampus(scene,md,{part,box,solid,lit,texture,rnd,rock}){
     for(let k=.3;k<n;k+=.72)part(x+dx*k/n,.016,z+dz*k/n,.16,.012,2.28,0x635346,yaw);
   }
   for(const [name,x,z] of stations){
-    const side=Math.abs(x)>50,yaw=side?Math.PI/2:0;
+    const side=Math.abs(x)===70,yaw=side?Math.PI/2:0;
     const map=label(name,'LIANQIU  •  LAKE LINE');
     part(x,4.42,z,5.4,.25,3.93,teal,yaw);
     part(x,4.24,z,5.23,.13,3.85,gold,yaw);
@@ -212,7 +317,7 @@ export function buildCampus(scene,md,{part,box,solid,lit,texture,rnd,rock}){
       }
     }
   }
-  panel(.5,2.24,28.02,4.68,1.46,label('华为练秋湖','LIANQIU LAKE   /   SHANGHAI'));
-  panel(-40,2.26,-11.96,3.12,1.04,label('A  红豆庭院','RED BEAN COURT','#88392b'));
-  panel(44,2.18,-4.97,3.41,1.12,label('B  水镇','WATER TOWN','#88392b'));
+  panel(.5,2.24,43.02,4.68,1.46,label('华为练秋湖','LIANQIU LAKE   /   SHANGHAI'));
+  panel(-56,2.26,-21.96,3.12,1.04,label('A  红豆庭院','RED BEAN COURT','#88392b'));
+  panel(60,2.18,-14.97,3.41,1.12,label('B  水镇','WATER TOWN','#88392b'));
 }
