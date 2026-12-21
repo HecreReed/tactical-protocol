@@ -236,6 +236,17 @@ test('Lianqiu tram cover, shallow crossing and rainbow bridge use the same layou
   assert.equal(inSite(V3(54,0,-28)),'B');
 });
 
+test('Lianqiu rejects casts inside solid blocks, including the player radius at a door',()=>{
+  const md=MAPS.find(m=>m.id==='lianqiu');
+  G.map={data:md};G.colliders=buildColliders(md,md.open);
+  G.colGrid=buildColliderGrid(G.colliders,md.span);
+  try{
+    for(const [x,z] of [[14,-19],[-50,10],[-9,5.8],[7.7,-5]])assert.equal(tacticalPoint(x,z,0),null);
+    for(const [x,z] of [[9,-5],[9,-9],[-16,0],[-21,8]])assert.equal(tacticalPoint(x,z,0).y,0);
+    for(const level of [0,1])assert.equal(tacticalPoint(-40,0,level).y,level*3);
+  }finally{G.colGrid=null;}
+});
+
 test('Lianqiu extends both sidelines and keeps the buy barriers across the entire court',()=>{
   const md=MAPS.find(m=>m.id==='lianqiu');
   install(md);

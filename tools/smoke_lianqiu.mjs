@@ -58,13 +58,19 @@ try{
   assert.deepEqual(await page.locator('#floorSwitch button').allTextContents(),['L0 湖岸','L1 彩虹桥']);
   await shot('smoke');
   const rect=await page.locator('#smokeMapCanvas').boundingBox();
-  await page.mouse.click(rect.x+rect.width*(.5+76/176),rect.y+rect.height*.5);
+  const pick=(x,z)=>page.mouse.click(rect.x+rect.width*(.5+x/176),rect.y+rect.height*(.5+z/176));
+  await pick(14,-19);
+  assert.match(await page.locator('#smokeMapInfo').textContent(),/无落脚点/);
+  await pick(76,0);
+  await pick(9,-9);
   await key('e');await step(1600);
-  const smoke=await page.evaluate(async()=>{
+  const smokes=await page.evaluate(async()=>{
     const {G}=await import('tactical-protocol');
-    return G.smokes[0]?.ground.toArray();
+    return G.smokes.map(s=>s.ground.toArray());
   });
-  assert.ok(smoke && Math.abs(smoke[0]-76)<.6 && Math.abs(smoke[2])<.6,'smoke at east wall');
+  assert.equal(smokes.length,2);
+  for(const [x,z] of [[76,0],[9,-9]])
+    assert.ok(smokes.some(([a,y,b])=>y===0 && Math.hypot(a-x,b-z)<.6),'smoke at '+[x,z]);
   await pose(68,0,-2,-Math.PI/2);
   await page.keyboard.down('w');await step(2900);await page.keyboard.up('w');
   const edge=await page.evaluate(async()=>(await import('tactical-protocol')).G.player.pos.x);

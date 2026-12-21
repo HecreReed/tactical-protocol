@@ -615,15 +615,13 @@ export function bridgeAt(x,z){
 
 export function tacticalPoint(x,z,level){
   const floor=G.map?.data?.levels?.[level];
-  if(floor){
-    const p=groundAt(x,z,floor.y+.35);
-    if(Math.abs(p.y-floor.y)>.6 || colQuery(x-.38,z-.38,x+.38,z+.38).some(b=>
-      b.max.y>p.y+.35 && b.min.y<p.y+1.75 && x>b.min.x-.38 && x<b.max.x+.38 && z>b.min.z-.38 && z<b.max.z+.38))return null;
-    return p;
-  }
   const bridge=bridgeAt(x,z);
-  if(!bridge)return groundAt(x,z,3.25);
-  return groundAt(x,z,level?bridge[4]:bridge[4]-.4);
+  const ceiling=bridge?(level?bridge[4]:bridge[4]-.4):3.25;
+  const p=groundAt(x,z,floor?floor.y+.35:ceiling);
+  if(floor && Math.abs(p.y-floor.y)>.6)return null;
+  if((floor||G.map?.data?.campus) && colQuery(x-.38,z-.38,x+.38,z+.38).some(b=>
+    b.max.y>p.y+.35 && b.min.y<p.y+1.75 && x>b.min.x-.38 && x<b.max.x+.38 && z>b.min.z-.38 && z<b.max.z+.38))return null;
+  return p;
 }
 
 export function sameFloor(a,b,limit=1.25){
