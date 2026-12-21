@@ -6,9 +6,9 @@
 
 重庆、华为练秋湖、沉箱港设两处包点，浮冰站、日晷城、云端、上海百联 ZX 设三处。子午环设四处。点击右上角放大战术图。金色标记楼梯，云端的青色虚线标记地道。每场随机先攻或先守，半场换边。云端战术图可切换 L0 地道、L1 天桥，双点轰击可分别选层。
 
-[华为练秋湖](https://hecrereed.github.io/tactical-protocol/?map=lianqiu) 参考[华为园区导览图](https://e.huawei.com/marketingcloud/pep/asset/20000001/Material/a30ef6db34a6498d9f3a856eab37ebfa/M3T1A669N1172496567271170099/%E4%B8%8A%E6%B5%B7%E5%8D%8E%E4%B8%BA%E7%BB%83%E7%A7%8B%E6%B9%96%E7%A0%94%E5%8F%91%E4%B8%AD%E5%BF%83-%E5%9C%B0%E5%9B%BEto%20G2.pdf#page=2)。园区 160 × 124 米。喷泉两侧各有 48 米直道。西过彩虹桥进 A，东过浅滩进 B。橙线标轨道，白点标车站。
+[华为练秋湖](https://hecrereed.github.io/tactical-protocol/?map=lianqiu) 参考[华为园区导览图](https://e.huawei.com/marketingcloud/pep/asset/20000001/Material/a30ef6db34a6498d9f3a856eab37ebfa/M3T1A669N1172496567271170099/%E4%B8%8A%E6%B5%B7%E5%8D%8E%E4%B8%BA%E7%BB%83%E7%A7%8B%E6%B9%96%E7%A0%94%E5%8F%91%E4%B8%AD%E5%BF%83-%E5%9C%B0%E5%9B%BEto%20G2.pdf#page=2)。160 × 124 米，浅色楼内可穿行。西穿书局转 A，东沿 48 米展廊转 B。橙线标轨道，白点标车站。
 
-![华为练秋湖双湖广场](assets/maps/lianqiu.jpg)
+![练秋湖中路街巷](assets/maps/lianqiu.jpg)
 
 [上海百联 ZX](https://hecrereed.github.io/tactical-protocol/?map=zx) 靠扶梯换层。1F 不设包点。AI 分守 B1 扭蛋街 A、3F 模型工坊 B、6F 天幕剧场 C 和两侧梯口。蓝线标出的同层枪线依次长 42、42、36 米。小地图随楼层切换，战术图可选层。
 

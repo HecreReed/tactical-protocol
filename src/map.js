@@ -59,6 +59,9 @@ export function buildColliders(md, open){
     }
   }
   for(const[cx,cz,s,h,tone,y0]of(md.crates||[])) colliders.push({min:V3(cx-s/2,y0||0,cz-s/2),max:V3(cx+s/2,(y0||0)+h,cz+s/2),wood:!tone});
+  for(const {rect:[l,t,r,b],ceiling,height} of md.campus?.halls||[]){
+    colliders.push({min:V3(l,ceiling,t),max:V3(r,height+1.65,b)});
+  }
   // 屋顶碰撞体向上加高：任何跳跃/技能都无法站上屋顶
   for(const[x1,z1,x2,z2,y]of(md.roofs||[])) colliders.push({min:V3(x1,y,z1),max:V3(x2,y+2.6,z2)});
   return colliders;

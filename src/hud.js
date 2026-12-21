@@ -218,7 +218,7 @@ function drawSmokeMap(){
   g.clearRect(0,0,460,460);
   const level=G.map.data.levels?.[sMap.level];
   if(level)drawFloor(g,level,460);
-  else g.drawImage(mmStatic, 0,0,230,230, 0,0,460,460);
+  else g.drawImage(mmStatic,0,0);
   for(const button of $('floorSwitch').children)button.setAttribute('aria-pressed',+button.dataset.level===sMap.level);
   g.fillStyle=sMap.level?'#ffbd594f':'#42e4ed42';
   if(!level)for(const [l,t,r,b] of G.map.data.bridges||[])g.fillRect((l+off)*k,(t+off)*k,(r-l)*k,(b-t)*k);
@@ -404,6 +404,11 @@ function drawCampus(g,campus){
   g.save();
   g.fillStyle='#238498';
   for(const [l,t,r,b] of campus.ponds)g.fillRect(l,t,r-l,b-t);
+  for(const {rect:[l,t,r,b],shell,partitions} of campus.halls){
+    g.fillStyle='#87a3ac';g.fillRect(l,t,r-l,b-t);
+    g.fillStyle='#1e303d';
+    for(const walls of [shell,partitions])for(const [x,z,x2,z2] of walls)g.fillRect(x-.22,z-.22,x2-x+.44,z2-z+.44);
+  }
   g.strokeStyle='#ed9569';g.lineWidth=.68;
   g.beginPath();
   for(const [x,z] of campus.loop)g.lineTo(x,z);
@@ -852,12 +857,13 @@ function matchOver(winner){
 // ---------- minimap ----------
 function prerenderMinimap(){
   mmStatic = document.createElement('canvas');
-  mmStatic.width = mmStatic.height = 230;
+  mmStatic.width = mmStatic.height = 460;
 }
 export function renderMinimapStatic(){
   _mmLast=-Infinity;
   if(G.map.data.levels)return;
   const g = mmStatic.getContext('2d');
+  g.setTransform(2,0,0,2,0,0);
   g.fillStyle = '#0c141c';
   g.fillRect(0,0,230,230);
   const k = 230/mapSpan(), off = mapSpan()/2;
@@ -897,7 +903,7 @@ function drawMinimap(){
   const reference=G.player?.alive?G.player:G.observerTarget||G.spectatingEnt;
   const level=G.map.data.levels && levelAt(reference?.pos.y??4);
   if(level)drawFloor(g,level,230);
-  else g.drawImage(mmStatic,0,0);
+  else g.drawImage(mmStatic,0,0,230,230);
   const k = 230/mapSpan(), off = mapSpan()/2;
   const P = pos => [(pos.x+off)*k, (pos.z+off)*k];
   const m = G.match;

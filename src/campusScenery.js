@@ -1,7 +1,7 @@
 import * as T from 'three';
 
 export function buildCampus(scene,md,{part,box,solid,lit,texture,rnd,rock}){
-  const {east,south,stations,loop,ponds,pavilions,trams,islands,props}=md.campus;
+  const {east,south,stations,loop,ponds,pavilions,trams,islands,props,halls}=md.campus;
   const cream=0xffedc7,brick=0xb45e42,teal=0x226b68,slate=0x35475a,red=0xd73322,gold=0xffc65b;
   const cyl=new T.CylinderGeometry(.5,.5,1,16),globe=new T.SphereGeometry(.5,20,12);
   const post=(x,y,z,d,h,col)=>part(x,y,z,d,h,d,col,0,0,solid,cyl);
@@ -40,22 +40,22 @@ export function buildCampus(scene,md,{part,box,solid,lit,texture,rnd,rock}){
   }
   const bays=[bay('#c56a49',true),bay('#f0d9ab',true),bay('#fff4db',false)];
   const tile=0x9d3c2d;
-  function building(l,t,r,b,h,kind){
+  function building(l,t,r,b,h,kind,base=0){
     const x=(l+r)/2,z=(t+b)/2,w=r-l,d=b-t,c=kind===0?brick:cream,roof=kind===2?slate:tile;
-    box(x,h/2,z,w,h,d,c);
-    const floors=Math.max(1,Math.round(h/3.9)),height=h/floors;
+    box(x,(base+h)/2,z,w,h-base,d,c);
+    const floors=Math.max(1,Math.round((h-base)/3.9)),height=(h-base)/floors;
     for(const sign of [-1,1]){
       for(const side of [false,true]){
         const len=side?d:w,count=Math.max(1,Math.round(len/3.1));
         for(let i=0;i<count;i++)for(let j=0;j<floors;j++){
           const u=(i+.5)*len/count-len/2;
-          part(x+(side?sign*(w/2+.025):u),height*(j+.5),z+(side?u:sign*(d/2+.025)),
+          part(x+(side?sign*(w/2+.025):u),base+height*(j+.5),z+(side?u:sign*(d/2+.025)),
             len/count,height,.04,0xffffff,side?Math.PI/2:0,0,bays[kind]);
         }
       }
-      for(const a of [-1,1])part(x+sign*(w/2-.16),h/2,z+a*(d/2-.16),.47,h,.47,cream);
+      for(const a of [-1,1])part(x+sign*(w/2-.16),(base+h)/2,z+a*(d/2-.16),.47,h-base,.47,cream);
     }
-    part(x,.21,z,w+.16,.42,d+.16,0x8c8071);
+    part(x,base+.21,z,w+.16,.42,d+.16,0x8c8071);
     part(x,h-.12,z,w+.64,.26,d+.64,cream);
     for(let k=0;k<7;k++)part(x,h+.1+k*.23,z,w+1-k*.52,.25,(d+.94)*(1-k/7),roof);
     part(x,h+1.64,z,w-2,.21,.35,kind===2?slate:brick);
@@ -122,7 +122,7 @@ export function buildCampus(scene,md,{part,box,solid,lit,texture,rnd,rock}){
       part(x,.099,z,.2+rnd()*1.6,.009,.035,0xadf3e6,rnd()*.2,0,lit);
     }
   }
-  // 喷泉周围铺设同心石环，通往两座车站的路面留出直线视野。
+  // 东岸展馆的地面标线沿直道延伸。
   const copper=0xb76f39,ink=0x164347,stone=0xd9cdb9;
   const brass=new T.MeshStandardMaterial({metalness:.28,roughness:.29});
   const fineRing=new T.TorusGeometry(1,.058,8,64);
@@ -137,16 +137,145 @@ export function buildCampus(scene,md,{part,box,solid,lit,texture,rnd,rock}){
     g.fillText(side>0?'水镇    B  →':'←  B    水镇',256,206);
     g.fillStyle='#76ada2';g.fillRect(36,151,440,2);
   }));
-  for(const radius of [6.15,6.55,7.1])part(0,.018,0,radius,.48,radius,radius===6.55?teal:copper,0,0,solid,inlay);
-  for(const s of [-1,1]){
-    for(const x of [7.62,10.35])part(x*s,.012,0,.15,.015,47,teal);
-    for(let z=-23;z<=23;z+=2)part(7.94*s,.014,z,.17,.017,.82,0xe2ae5d);
+  // 书局、车站和水巷共用环线海报，长墙上用色块区分东西两岸。
+  const posters=['#ad4832','#28465f','#11675f'].map((color,i)=>new T.MeshBasicMaterial({
+    toneMapped:false,map:texture(512,256,(g,w,h)=>{
+      g.fillStyle=color;g.fillRect(0,0,w,h);
+      g.fillStyle='#ffdc8b';g.beginPath();g.arc(382,101,63,0,7);g.fill();
+      g.fillStyle='#fff2d7';g.font='bold 56px sans-serif';
+      g.fillText(['西 岸','双 湖','东 岸'][i],30,81);
+      g.font='bold 19px Arial';g.fillText(['A   /   RAINBOW BRIDGE','LAKE   /   TRAM LOOP','B   /   WATER TOWN'][i],32,117);
+      g.fillStyle='#183844';g.fillRect(0,205,w,51);
+      for(let n=0;n<6;n++){
+        const x=227+n*52,y=156-(n%3)*22;
+        g.fillRect(x,y,49,205-y);
+        g.fillStyle='#ffe9b6';
+        for(let j=0;j<3;j++)g.fillRect(x+j*13+7,y+10,8,14);
+        g.fillStyle='#183844';
+      }
+      g.strokeStyle='#ffdaa4';g.lineWidth=7;g.beginPath();
+      g.moveTo(0,206);g.quadraticCurveTo(150,103,300,206);g.lineTo(w,206);g.stroke();
+      for(let n=0;n<14;n++)g.fillRect(n*21+5,206-Math.sin(n*.225)*47,6,49);
+      g.fillStyle='#7abeb5';
+      for(let j=0;j<3;j++)for(let k=0;k<10;k++)g.fillRect(k*59-j*12,217+j*14,28,3);
+    })
+  }));
+  const cafe=new T.MeshBasicMaterial({toneMapped:false,map:texture(512,256,(g,w,h)=>{
+    g.fillStyle='#234944';g.fillRect(0,0,w,h);
+    g.strokeStyle='#f1cc84';g.lineWidth=5;g.strokeRect(10,10,w-20,h-20);
+    g.beginPath();g.arc(155,137,22,0,7);g.stroke();
+    g.fillStyle='#fff1c5';g.fillRect(46,195,133,7);
+    g.beginPath();g.arc(110,132,53,0,Math.PI);g.fill();g.fillRect(57,106,106,28);
+    for(const x of [89,110,131]){
+      g.beginPath();g.moveTo(x,86);g.bezierCurveTo(x+16,70,x-16,61,x,46);g.stroke();
+    }
+    g.font='bold 39px sans-serif';g.fillText('湖 畔 咖 啡',211,81);
+    g.font='23px sans-serif';
+    for(const [i,line] of ['浓缩    ESPRESSO','拿铁    LATTE','冰滴    COLD BREW'].entries())g.fillText(line,214,126+i*38);
+  })});
+  // 门楣和隔墙从碰撞轮廓生成，门内往两侧看能分清 A、B 方向。
+  for(const {name,kind,height,rect,ceiling,shell,partitions,doors} of halls){
+    const [l,t,r,b]=rect,x=(l+r)/2,z=(t+b)/2,w=r-l,d=b-t;
+    const trim=[0x8c3b26,0x284454,teal][kind],plaster=[0xe6b792,0xf6dfb6,0xe3e5d5][kind];
+    const sign=label(name,['WEST  /  RED BRICK','CENTRAL  /  PLAZA','EAST  /  LAKESIDE'][kind],
+      ['#823321','#243957','#11655e'][kind]);
+    const gallery=name==='东岸展馆',coffee=name==='湖畔咖啡',bookshop=name==='西岸书局';
+    building(...rect,height,kind,ceiling);
+    const floor=Math.abs(x)>40?.12:.032;
+    part(x,floor/2,z,w,floor,d,kind===0?0xb8835c:0xcfc8b7);
+    for(let i=1;i<w;i++)part(l+i,floor,z,.02,.004,d,0x8c8171);
+    for(let i=1;i<d;i++)part(x,floor,t+i,w,.004,.02,0x8c8171);
+    if(gallery){
+      for(const u of [7.96,10.54])part(u,floor+.004,z,.12,.008,d,teal);
+      for(let v=t+2;v<b;v+=2)part(8.27,floor+.004,v,.17,.008,.82,gold);
+    }
+    part(x,ceiling-.015,z,w,.03,d,0xe5d2af);
+    for(let v=t+2;v<b-.8;v+=3.5){
+      part(x,ceiling-.08,v,w,.12,.24,trim);
+      for(let u=l+2;u<r-1;u+=4)
+        part(u,ceiling-.15,v,2,.04,.16,0xffedc5,0,0,lit);
+    }
+    for(const [a,c,e,f] of [...shell,...partitions]){
+      const u=(a+e)/2,v=(c+f)/2,dx=e-a,dz=f-c;
+      box(u,ceiling/2,v,dx,ceiling,dz,plaster);
+      part(u,.54,v,dx+.04,1.08,dz+.04,trim);
+      part(u,1.08,v,dx+.065,.055,dz+.065,0xe9ae61);
+      part(u,.16,v,dx+.08,.32,dz+.08,slate);
+      part(u,3.31,v,dx+.07,.2,dz+.07,trim);
+      const along=dz>dx,len=Math.max(dx,dz),yaw=along?Math.PI/2:0;
+      if(len<3.6)continue;
+      for(const side of [-1,1]){
+        const cx=along?u+side*(dx/2+.04):u,cz=along?v:v+side*(dz/2+.04);
+        const outside=along?cx<l||cx>r:cz<t||cz>b;
+        if(!outside && bookshop)continue;
+        if(outside||gallery||(coffee&&along)){
+          const size=Math.min(len-1.2,3.2);
+          part(cx,2.13,cz,size+.14,size/2+.14,.072,trim,yaw);
+          part(cx,2.13,cz,size,size/2,.084,0xffffff,yaw,0,coffee&&along?cafe:posters[kind]);
+        }
+        if(outside){
+          for(const off of [-1,1]){
+            const offset=off*(len/2-.36);
+            const sx=along?cx:cx+offset,sz=along?cz+offset:cz;
+            part(sx,1.86,sz,.19,3.7,.14,trim,yaw);
+            part(sx,2.6,sz,.25,.58,.26,0xffdf94,yaw,0,lit);
+            for(const y of [2.3,2.9])part(sx,y,sz,.32,.07,.29,trim,yaw);
+          }
+        }
+      }
+    }
+    for(const [side,[i,j]] of Object.entries(doors)){
+      const axis=side==='e'||side==='w',u=(i+j)/2,len=j-i;
+      const nx=side==='e'?1:side==='w'?-1:0,nz=side==='n'?1:side==='s'?-1:0;
+      const px=axis?x+nx*w/2:u,pz=axis?u:z+nz*d/2;
+      const yaw=Math.atan2(nx,nz);
+      for(const off of [-1,1]){
+        const dx=px+(axis?0:off)*(len/2+.11),dz=pz+(axis?off:0)*(len/2+.11);
+        part(dx-nx*.27,1.85,dz-nz*.27,.22,3.7,.76,trim,yaw);
+        for(const h of [.36,3.18])part(dx-nx*.27,h,dz-nz*.27,.23,.12,.78,gold,yaw);
+      }
+      part(px+nx*.18,3.83,pz+nz*.18,len+.86,.18,1.04,trim,yaw);
+      part(px+nx*.18,3.73,pz+nz*.18,len+.88,.045,1.05,gold,yaw);
+      panel(px+nx*.16,4.16,pz+nz*.16,2.92,.87,sign,yaw);
+      part(px-nx*.27,floor+.01,pz-nz*.27,len,.02,.48,trim,yaw);
+      if(!axis){
+        part(px,3.21,pz-nz*.56,1.72,.89,.07,trim);
+        panel(px,3.21,pz-nz*.6,1.65,.82,wayfinding[nz<0?1:0],yaw+Math.PI);
+      }
+    }
+    for(const [a,c,e,f] of partitions){
+      const u=(a+e)/2,v=(c+f)/2;
+      const along=f-c>e-a,len=along?f-c:e-a,yaw=along?Math.PI/2:0;
+      if(bookshop){
+        for(const s of [-1,1]){
+          const dx=along?u+s*((e-a)/2+.04):u,dz=along?v:v+s*((f-c)/2+.04);
+          part(dx,1.87,dz,len,2.55,.08,0x573925,yaw);
+          for(let row=0;row<5;row++){
+            const count=Math.floor(len/.19);
+            for(let k=0;k<count;k++){
+              const offset=len*((k+.5)/count-.5),h=.26+rnd()*.19;
+              part(dx+(along?0:offset),.68+row*.49+h/2,dz+(along?offset:0),len/count-.025,h,.15,
+                [cream,brick,teal,slate,gold][(row+k)%5],yaw);
+            }
+          }
+        }
+      }else if(len<3.6||!(gallery||coffee)){
+        for(const s of [-1,1]){
+          const dx=along?u+s*((e-a)/2+.02):u,dz=along?v:v+s*((f-c)/2+.02);
+          part(dx,2.1,dz,len-.3,1.66,.04,trim,yaw);
+          part(dx,2.1,dz,len-.44,1.52,.06,0x648889,yaw);
+          for(let k=-1;k<=1;k++){
+            const off=k*(len-.44)/3;
+            part(dx+(along?0:off),2.1,dz+(along?off:0),.06,1.52,.09,cream,yaw);
+          }
+        }
+      }
+    }
   }
-  const boards={
-    coffee:label('湖 畔 咖 啡','LAKESIDE   /   COFFEE','#7e3423'),
-    books:label('水 岸 书 屋','BOOKS   &   PRINT','#144753'),
-    kiosk:label('环 湖 线','LOOP    /    TICKETS'),
-  };
+  for(const radius of [4.95,5.22,5.66])part(0,.018,0,radius,.48,radius,radius===5.22?teal:copper,0,0,solid,inlay);
+  for(const x of [7.96,10.54])part(x,.012,9.5,.12,.015,29,teal);
+  for(let z=-4;z<=23;z+=2)part(8.27,.014,z,.17,.017,.82,0xe2ae5d);
+  const tickets=label('环 湖 线','LOOP    /    TICKETS');
   for(const [kind,l,t,r,b,h] of props){
     const x=(l+r)/2,z=(t+b)/2,w=r-l,d=b-t;
     if(kind==='pool'){
@@ -206,8 +335,7 @@ export function buildCampus(scene,md,{part,box,solid,lit,texture,rnd,rock}){
       for(let j=-2;j<=2;j++)part(x+(along?0:j*.254),.94,z+(along?j*.254:0),along?w:.23,.2,along?.23:d,0xc98a53);
       for(const s of [-1,1])part(x+(along?s*1.66:0),.53,z+(along?0:s*1.66),along?.15:w+.03,1.04,along?d+.03:.15,teal);
     }else{
-      const color=kind==='coffee'?0x9e432c:teal;
-      box(x,h/2,z,w,h,d,color);
+      box(x,h/2,z,w,h,d,teal);
       part(x,h-.14,z,w+.39,.23,d+.39,ink);
       part(x,.18,z,w+.09,.32,d+.09,slate);
       for(const s of [-1,1]){
@@ -216,13 +344,11 @@ export function buildCampus(scene,md,{part,box,solid,lit,texture,rnd,rock}){
         part(x,.95,edge,w-.27,.16,.3,cream);
         for(let i=0;i<14;i++){
           const u=l+w*(i+.5)/14;
-          part(u,h-.34,edge,w/14-.01,.36,.32,i%2?cream:color);
-          if(kind==='books')for(let j=0;j<3;j++)
-            part(u,1.18+j*.37,edge+s*.04,.34,.29,.08,[cream,brick,teal,gold][(i+3*j)%4]);
-          else part(u,1.74,edge+s*.04,.23,.38,.06,i%3?0x32575d:0xa46938);
+          part(u,h-.34,edge,w/14-.01,.36,.32,i%2?cream:teal);
+          part(u,1.74,edge+s*.04,.23,.38,.06,i%3?0x32575d:0xa46938);
         }
-        panel(x,h-.71,edge+s*.1,2.9,.8,boards[kind],s>0?0:Math.PI);
-        panel(x+s*(w/2+.02),h*.55,z,d*.93,d*.3,boards[kind],s*Math.PI/2);
+        panel(x,h-.71,edge+s*.1,2.9,.8,tickets,s>0?0:Math.PI);
+        panel(x+s*(w/2+.02),h*.55,z,d*.93,d*.3,tickets,s*Math.PI/2);
       }
     }
   }

@@ -258,22 +258,78 @@ test('Lianqiu extends both sidelines and keeps the buy barriers across the entir
   }finally{G.colGrid=null;}
 });
 
-test('Lianqiu plaza alternates low and full cover between two straight 48 m lanes',()=>{
+test('Lianqiu blocks crossfire at the fountain but keeps a 48 m lane through the east gallery',()=>{
   const md=MAPS.find(m=>m.id==='lianqiu');
   G.map={data:md};G.dynColliders=[];
   G.colliders=buildColliders(md,md.open);
   const shot=(x,y,z,d)=>rayWalls(V3(x,y,z),V3(0,0,-1),d);
   assert.equal(shot(0,1.64,6,12),4.75);
-  assert.equal(shot(-15,1.64,12,8),2);
-  assert.equal(shot(16,1.64,-4,8),2);
-  assert.equal(shot(-5,1,13,5),2);
-  assert.equal(shot(-5,1.64,13,5),5);
-  for(const x of [-9,9]){
-    for(const offset of [-.65,0,.65]){
-      assert.equal(shot(x+offset,1.18,24,48),48);
-      const ent={pos:V3(x+offset,0,24),vel:V3(0,0,-5)};
-      for(let i=0;i<48*12;i++)moveEntity(ent,1/60);
-      assert.ok(ent.pos.distanceTo(V3(x+offset,0,-24))<.01);
+  assert.equal(shot(-9,1.64,12,20),6);
+  assert.equal(shot(-9,1.64,-1,8),3.45);
+  assert.equal(shot(-9,1.64,1,6),5.45);
+  assert.ok(Math.abs(shot(3,1,8,3)-.7)<.01);
+  assert.equal(shot(3,1.64,8,3),3);
+  for(const offset of [-.65,0,.65]){
+    const x=9+offset;
+    assert.equal(shot(x,1.18,24,48),48);
+    const ent={pos:V3(x,0,24),vel:V3(0,0,-5)};
+    for(let i=0;i<48*12;i++)moveEntity(ent,1/60);
+    assert.ok(ent.pos.distanceTo(V3(x,0,-24))<.01);
+  }
+});
+
+test('Lianqiu halls have four passable doors, connected routes and solid ceilings',()=>{
+  const md=MAPS.find(m=>m.id==='lianqiu');
+  install(md);
+  G.map.data=md;
+  assert.equal(md.campus.halls.length,9);
+  for(const {name,rect:[l,t,r,b],doors,ceiling,partitions} of md.campus.halls){
+    const inside=({x,z})=>x>l && x<r && z>t && z<b;
+    const {wps,edges}=G.map;
+    const connected=new Set([wps.findIndex(inside)]);
+    assert.ok(!connected.has(-1),name);
+    for(const i of connected)for(const j of edges[i])if(inside(wps[j]))connected.add(j);
+    assert.equal(connected.size,wps.filter(inside).length,name+' indoor route');
+    assert.equal(Object.keys(doors).length,4);
+    for(const [side,[i,j]] of Object.entries(doors)){
+      const u=(i+j)/2;
+      const threshold=V3(side==='w'?l:side==='e'?r:u,0,side==='s'?t:side==='n'?b:u);
+      const dir=V3(side==='w'?1:side==='e'?-1:0,0,side==='s'?1:side==='n'?-1:0);
+      const start=threshold.clone().addScaledVector(dir,-1.1);
+      const end=start.clone().addScaledVector(dir,2.75);
+      const ent={pos:start.clone(),vel:dir.clone().multiplyScalar(5)};
+      const door=name+' '+side;
+      assert.equal(rayWalls(start.clone().setY(1.6),dir,2.75),2.75,door);
+      for(let i=0;i<33;i++)moveEntity(ent,1/60);
+      assert.ok(ent.pos.distanceTo(end)<.01,door);
+      assert.equal(rayWalls(end.clone().setY(1.6),V3(0,1,0),20),ceiling-1.6,door);
+      const navPoint=end.clone().setY(1.1);
+      assert.ok([...connected].some(i=>wps[i].distanceTo(navPoint)<1),door);
+      assert.ok(findPath(point3(md.spawns.atk[0]),end).length,door);
+    }
+    for(const [x,z,x2,z2] of partitions){
+      const left=x-l>1;
+      const start=V3(left?x-.5:x2+.5,1.6,(z+z2)/2);
+      assert.equal(rayWalls(start,V3(left?1:-1,0,0),1),.5,name);
     }
   }
+});
+
+test('Lianqiu lobby links the bookshop and east gallery to opposite shores without jumping',()=>{
+  const md=MAPS.find(m=>m.id==='lianqiu');
+  G.map={data:md};G.dynColliders=[];
+  G.colliders=buildColliders(md,md.open);
+  const walk=points=>{
+    const ent={pos:V3(2.5,0,25),vel:V3(0,0,0)};
+    for(const [x,z,y=0] of points){
+      const delta=V3(x,ent.pos.y,z).sub(ent.pos);
+      const frames=Math.ceil(delta.length()*12);
+      ent.vel.copy(delta).multiplyScalar(60/frames);
+      for(let i=0;i<frames;i++)moveEntity(ent,1/60);
+      assert.ok(ent.pos.distanceTo(V3(x,y,z))<.01,x+','+z);
+    }
+  };
+  walk([[2.5,14.8],[-9,14.8],[-9,19.5],[-20.5,19.5],[-20.5,13],[-19,13],
+    [-19,10],[-21,10],[-21,0],[-16,0],[-16,-7.5],[-22.75,-7.5],[-22.75,0],[-40,0,3]]);
+  walk([[2.5,18],[9,18],[9,-13.5],[24,-13.5],[24,-20],[44,-20]]);
 });
